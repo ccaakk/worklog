@@ -256,7 +256,7 @@ export function CapturePage({ status, onNavigate }: PageProps) {
           <section className="aside-card aside-quiet">
             <div className="aside-row">
               <Icon name="lock" size={16} />
-              <span>数据只存在本机 MySQL</span>
+              <span>数据只存在本机数据文件</span>
             </div>
             <div className="aside-row">
               <span className="mini-date-mark">{shortDate(status.today)}</span>

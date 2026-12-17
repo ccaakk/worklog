@@ -62,7 +62,7 @@ function requireToken(settings) {
 function serviceFailureMessage(result) {
   const lines = [
     result.hint ||
-      `本机服务没有就绪（${result.code || result.state || 'unknown'}）。请运行“配置记工数据库”检查 MySQL 设置。`,
+      `本机服务没有就绪（${result.code || result.state || 'unknown'}）。请运行“配置记工端口”检查端口设置，或查看数据文件是否可写。`,
   ];
   if (result.log_tail) {
     lines.push(`日志尾部：\n${result.log_tail}`);

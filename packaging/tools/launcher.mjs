@@ -291,21 +291,6 @@ function validatePort(value) {
   return '';
 }
 
-function validateNonEmpty(label) {
-  return (value) => (String(value || '').trim() ? '' : `${label}不能为空。`);
-}
-
-function validateDbName(value) {
-  if (!String(value || '').trim()) return '数据库名不能为空。';
-  if (!/^[A-Za-z0-9_]+$/.test(value)) return '数据库名只能包含字母、数字和下划线。';
-  return '';
-}
-
-function isLoopbackHost(host) {
-  const normalized = String(host || '').trim().toLowerCase();
-  return normalized === '127.0.0.1' || normalized === 'localhost' || normalized === '::1' || normalized === '[::1]';
-}
-
 async function askValue(prompter, label, current, validate) {
   for (;;) {
     const hint = current === '' ? '' : ` [${current}]`;
@@ -315,24 +300,6 @@ async function askValue(prompter, label, current, validate) {
     if (!problem) return value;
     out(`  ${problem}`);
   }
-}
-
-function findMysqldump(current) {
-  if (current && current !== 'mysqldump') return current;
-  const found = [];
-  for (const base of ['C:\\Program Files\\MySQL', 'C:\\Program Files (x86)\\MySQL']) {
-    try {
-      for (const entry of fs.readdirSync(base, { withFileTypes: true })) {
-        if (!entry.isDirectory() || !/^MySQL Server 8/i.test(entry.name)) continue;
-        const candidate = path.join(base, entry.name, 'bin', 'mysqldump.exe');
-        if (fs.existsSync(candidate)) found.push(candidate);
-      }
-    } catch {
-      // Directory missing or not readable: keep looking elsewhere.
-    }
-  }
-  found.sort().reverse();
-  return found[0] || current || 'mysqldump';
 }
 
 function portOfUrl(url) {
@@ -361,47 +328,17 @@ async function commandConfigure() {
 
   const values = {
     port: String(currentValues.WORKLOG_PORT ?? ENV_DEFAULTS.WORKLOG_PORT).trim() || ENV_DEFAULTS.WORKLOG_PORT,
-    dbHost: String(currentValues.WORKLOG_DB_HOST ?? ENV_DEFAULTS.WORKLOG_DB_HOST).trim() || ENV_DEFAULTS.WORKLOG_DB_HOST,
-    dbPort: String(currentValues.WORKLOG_DB_PORT ?? ENV_DEFAULTS.WORKLOG_DB_PORT).trim() || ENV_DEFAULTS.WORKLOG_DB_PORT,
-    dbName: String(currentValues.WORKLOG_DB_NAME ?? ENV_DEFAULTS.WORKLOG_DB_NAME).trim() || ENV_DEFAULTS.WORKLOG_DB_NAME,
-    dbUser: String(currentValues.WORKLOG_DB_USER ?? ENV_DEFAULTS.WORKLOG_DB_USER).trim() || ENV_DEFAULTS.WORKLOG_DB_USER,
-    dbPassword: String(currentValues.WORKLOG_DB_PASSWORD ?? ENV_DEFAULTS.WORKLOG_DB_PASSWORD),
-    mysqldump: String(currentValues.WORKLOG_MYSQLDUMP ?? '').trim() || findMysqldump(''),
     timezone: String(currentValues.WORKLOG_TZ ?? ''),
   };
-  const suggestedDump = findMysqldump(values.mysqldump);
 
   const interactive = Boolean(process.stdin.isTTY && process.stdout.isTTY);
   const prompter = new Prompter();
   try {
-    out('配置记工数据库（直接回车保留方括号里的当前值）');
+    out('配置记工端口（直接回车保留方括号里的当前值）');
     out(`配置文件：${paths.envFile}`);
-    out('提示：密码会以明文显示在屏幕上。');
     out('');
 
-    values.dbHost = await askValue(prompter, 'MySQL 地址', values.dbHost, validateNonEmpty('MySQL 地址'));
-    values.dbPort = await askValue(prompter, 'MySQL 端口', values.dbPort, validatePort);
-    values.dbName = await askValue(prompter, '数据库名', values.dbName, validateDbName);
-    values.dbUser = await askValue(prompter, 'MySQL 用户', values.dbUser, validateNonEmpty('MySQL 用户'));
-    const passwordRaw = await prompter.ask(
-      `MySQL 密码（回车保留当前值${values.dbPassword ? '' : '，当前为空'}；输入 - 设为空密码）: `,
-    );
-    if (passwordRaw === '-') values.dbPassword = '';
-    else if (passwordRaw !== '') values.dbPassword = passwordRaw;
-    values.mysqldump = await askValue(
-      prompter,
-      'mysqldump 路径（备份用）',
-      suggestedDump,
-      validateNonEmpty('mysqldump 路径'),
-    );
-    values.port = await askValue(prompter, '记工网页端口', values.port, (value) => {
-      const problem = validatePort(value);
-      if (problem) return problem;
-      if (isLoopbackHost(values.dbHost) && value === values.dbPort) {
-        return `记工网页端口不能和本机 MySQL 端口（${values.dbPort}）相同。`;
-      }
-      return '';
-    });
+    values.port = await askValue(prompter, '记工网页端口', values.port, validatePort);
   } catch (error) {
     err(messageOf(error));
     return 1;
@@ -423,18 +360,14 @@ async function commandConfigure() {
     return 1;
   }
 
-  // Preserve unknown env keys and the existing timezone; overwrite only the prompted ones.
-  const nextValues = {
-    ...currentValues,
-    WORKLOG_PORT: values.port,
-    WORKLOG_DB_HOST: values.dbHost,
-    WORKLOG_DB_PORT: values.dbPort,
-    WORKLOG_DB_NAME: values.dbName,
-    WORKLOG_DB_USER: values.dbUser,
-    WORKLOG_DB_PASSWORD: values.dbPassword,
-    WORKLOG_MYSQLDUMP: values.mysqldump,
-    WORKLOG_TZ: values.timezone,
-  };
+  // Preserve unknown env keys; drop legacy DB keys left over from older installs.
+  const nextValues = {};
+  for (const [key, value] of Object.entries(currentValues)) {
+    if (/^WORKLOG_(DB_.*|MYSQLDUMP)$/.test(key)) continue;
+    nextValues[key] = value;
+  }
+  nextValues.WORKLOG_PORT = values.port;
+  nextValues.WORKLOG_TZ = values.timezone;
   writeEnvFileAtomic(paths.envFile, nextValues);
 
   const newBaseUrl = portOfUrl(baseUrl) === values.port ? baseUrl : `http://127.0.0.1:${values.port}`;
@@ -450,7 +383,6 @@ async function commandConfigure() {
   out('');
   if (stopNote) out(stopNote);
   out(`配置已保存：${paths.envFile}`);
-  out(`  MySQL：${values.dbUser}@${values.dbHost}:${values.dbPort}/${values.dbName}`);
   out(`  记工地址：${newBaseUrl}`);
   out('');
   out('正在按新配置启动服务并检查连接...');
@@ -466,7 +398,7 @@ async function commandConfigure() {
   }
   if (result.state === 'failed') {
     printFailure(result);
-    err('配置已保存，但服务没有启动成功。修正上面的问题后可重新运行“配置记工数据库”。');
+    err('配置已保存，但服务没有启动成功。修正上面的问题后可重新运行“配置记工端口”。');
     return 1;
   }
   out(`服务已就绪：${result.url}`);
@@ -556,7 +488,7 @@ const help = `用法：launcher.mjs <install|start|stop|configure|repair|uninsta
   install [--install-dir <安装目录>] [--data-root <数据目录>]  注册 Claude Code skill 与配置
   start [--no-open]                                          启动本机服务并打开网页
   stop [--no-pause]                                          停止本机服务
-  configure                                                  交互配置 MySQL 与端口
+  configure                                                  交互配置记工网页端口
   repair                                                     修复 Claude Code skill 与配置指针
   uninstall                                                  停止服务并移除 skill/config（保留用户数据）
 `;

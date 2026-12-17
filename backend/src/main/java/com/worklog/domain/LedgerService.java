@@ -3,11 +3,14 @@ package com.worklog.domain;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
@@ -379,12 +382,30 @@ public class LedgerService {
             registerItemName(canonical, current.title(), "rename", at);
             registerItemName(canonical, newTitle, "rename", at);
         }
-        jdbc.update(
-                "INSERT INTO item_events (item_id, occurred_on, recorded_at, kind, activity, patch_json, before_json, summary, evidence, note_id, proposal_id, actor) VALUES (?, ?, ?, 'update', ?, ?, ?, ?, ?, ?, ?, ?)",
-                canonical, occurredOn, at, activity ? 1 : 0, toJson(patch), toJson(before), summary,
-                input.evidence, input.noteId, input.proposalId, input.actor == null ? "manual" : input.actor
-        );
-        long eventId = lastInsertId();
+        String patchJson = toJson(patch);
+        String beforeJson = toJson(before);
+        String actor = input.actor == null ? "manual" : input.actor;
+        GeneratedKeyHolder keyHolder = new GeneratedKeyHolder();
+        jdbc.update(con -> {
+            PreparedStatement ps = con.prepareStatement(
+                    "INSERT INTO item_events (item_id, occurred_on, recorded_at, kind, activity, patch_json, before_json, summary, evidence, note_id, proposal_id, actor) VALUES (?, ?, ?, 'update', ?, ?, ?, ?, ?, ?, ?, ?)",
+                    Statement.RETURN_GENERATED_KEYS
+            );
+            ps.setString(1, canonical);
+            ps.setString(2, occurredOn);
+            ps.setString(3, at);
+            ps.setInt(4, activity ? 1 : 0);
+            ps.setString(5, patchJson);
+            ps.setString(6, beforeJson);
+            ps.setString(7, summary);
+            ps.setString(8, input.evidence);
+            ps.setString(9, input.noteId);
+            ps.setString(10, input.proposalId);
+            ps.setString(11, actor);
+            return ps;
+        }, keyHolder);
+        Number generatedKey = keyHolder.getKey();
+        long eventId = generatedKey == null ? 0L : generatedKey.longValue();
         Models.Item item = rebuildItem(canonical);
         return new UpdateResult(item, getEvent(eventId), true);
     }
@@ -421,7 +442,7 @@ public class LedgerService {
             return;
         }
         jdbc.update(
-                "INSERT IGNORE INTO item_names (item_id, name, normalized_name, source, created_at) VALUES (?, ?, ?, ?, ?)",
+                "INSERT OR IGNORE INTO item_names (item_id, name, normalized_name, source, created_at) VALUES (?, ?, ?, ?, ?)",
                 itemId, trimmed, normalized, source, at
         );
     }
@@ -527,7 +548,7 @@ public class LedgerService {
         registerItemName(target.id(), target.title(), "merge", at);
         jdbc.update("UPDATE item_aliases SET item_id = ? WHERE item_id = ?", target.id(), source.id());
         jdbc.update(
-                "INSERT INTO item_aliases (alias_id, item_id) VALUES (?, ?) ON DUPLICATE KEY UPDATE item_id = VALUES(item_id)",
+                "INSERT INTO item_aliases (alias_id, item_id) VALUES (?, ?) ON CONFLICT(alias_id) DO UPDATE SET item_id = excluded.item_id",
                 source.id(), target.id()
         );
         jdbc.update("UPDATE items SET merged_into = ?, updated_at = ? WHERE id = ?", target.id(), at, source.id());
@@ -551,11 +572,6 @@ public class LedgerService {
 
     private Models.ItemEvent getEvent(long id) {
         return jdbc.queryForObject("SELECT * FROM item_events WHERE id = ?", this::mapEvent, id);
-    }
-
-    private long lastInsertId() {
-        Long id = jdbc.queryForObject("SELECT LAST_INSERT_ID()", Long.class);
-        return id == null ? 0L : id;
     }
 
     private Models.Item mapItem(ResultSet rs, int rowNum) throws SQLException {

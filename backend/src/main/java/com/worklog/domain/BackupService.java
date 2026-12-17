@@ -5,14 +5,12 @@ import com.worklog.config.WorklogProperties;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.ResultSetMetaData;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
-import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -76,56 +74,19 @@ public class BackupService {
 
     public BackupFile dumpDatabase() {
         Path workDir = properties.backupDirPath();
-        Path defaults = null;
         Path output = null;
-        Path errors = null;
         try {
             Files.createDirectories(workDir);
             String nonce = UUID.randomUUID().toString();
-            defaults = workDir.resolve(".mysqldump-" + nonce + ".cnf");
-            output = workDir.resolve(".mysqldump-" + nonce + ".sql");
-            errors = workDir.resolve(".mysqldump-" + nonce + ".err");
-            String config = "[client]\n"
-                    + "user=" + properties.getDbUser() + "\n"
-                    + "password=" + properties.getDbPassword() + "\n"
-                    + "host=" + properties.getDbHost() + "\n"
-                    + "port=" + properties.getDbPort() + "\n"
-                    + "default-character-set=utf8mb4\n";
-            Files.writeString(defaults, config, StandardCharsets.UTF_8);
-
-            List<String> command = new ArrayList<>();
-            command.add(properties.getMysqldumpPath());
-            command.add("--defaults-extra-file=" + defaults.toAbsolutePath());
-            command.add("--single-transaction");
-            command.add("--skip-lock-tables");
-            command.add("--no-tablespaces");
-            command.add("--default-character-set=utf8mb4");
-            command.add("--databases");
-            command.add(properties.getDbName());
-
-            ProcessBuilder builder = new ProcessBuilder(command);
-            builder.redirectOutput(output.toFile());
-            builder.redirectError(errors.toFile());
-            Process process = builder.start();
-            int exit = process.waitFor();
-            if (exit != 0) {
-                String stderr = Files.exists(errors) ? Files.readString(errors, StandardCharsets.UTF_8) : "";
-                String message = stderr.trim();
-                if (message.length() > 500) {
-                    message = message.substring(0, 500);
-                }
-                throw new IllegalStateException("数据库备份失败：" + (message.isEmpty() ? "mysqldump 退出码 " + exit : message));
-            }
+            output = workDir.resolve(".backup-" + nonce + ".sqlite");
+            String target = output.toAbsolutePath().toString().replace("'", "''");
+            jdbc.execute("VACUUM INTO '" + target + "'");
             byte[] data = Files.readAllBytes(output);
-            return new BackupFile("worklog-" + STAMP.format(Instant.now()) + ".sql", data, "application/sql");
-        } catch (IllegalStateException ex) {
-            throw ex;
+            return new BackupFile("worklog-" + STAMP.format(Instant.now()) + ".sqlite", data, "application/vnd.sqlite3");
         } catch (Exception ex) {
             throw new IllegalStateException("数据库备份失败：" + ex.getMessage(), ex);
         } finally {
-            deleteQuietly(defaults);
             deleteQuietly(output);
-            deleteQuietly(errors);
         }
     }
 
@@ -136,7 +97,7 @@ public class BackupService {
         try {
             Files.deleteIfExists(path);
         } catch (Exception ignored) {
-            // Temporary dump files are best-effort cleanup.
+            // Temporary backup files are best-effort cleanup.
         }
     }
 }

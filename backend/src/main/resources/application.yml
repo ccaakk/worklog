@@ -6,10 +6,8 @@ spring:
   application:
     name: worklog-backend
   datasource:
-    url: jdbc:mysql://${WORKLOG_DB_HOST:127.0.0.1}:${WORKLOG_DB_PORT:3306}/${WORKLOG_DB_NAME:worklog}?createDatabaseIfNotExist=true&useUnicode=true&characterEncoding=UTF-8&useSSL=false&allowPublicKeyRetrieval=true
-    username: ${WORKLOG_DB_USER:root}
-    password: ${WORKLOG_DB_PASSWORD:1234}
-    driver-class-name: com.mysql.cj.jdbc.Driver
+    url: jdbc:sqlite:${worklog.db-path}?journal_mode=WAL&busy_timeout=10000&foreign_keys=on
+    driver-class-name: org.sqlite.JDBC
     hikari:
       pool-name: worklog-pool
       maximum-pool-size: 4
@@ -25,12 +23,7 @@ worklog:
   backup-dir: ${WORKLOG_BACKUP_DIR:./data/backups}
   token-file: ${WORKLOG_TOKEN_FILE:}
   timezone: ${WORKLOG_TZ:}
-  db-name: ${WORKLOG_DB_NAME:worklog}
-  db-host: ${WORKLOG_DB_HOST:127.0.0.1}
-  db-port: ${WORKLOG_DB_PORT:3306}
-  db-user: ${WORKLOG_DB_USER:root}
-  db-password: ${WORKLOG_DB_PASSWORD:1234}
-  mysqldump-path: ${WORKLOG_MYSQLDUMP:mysqldump}
+  db-path: ${WORKLOG_DB_PATH:${WORKLOG_DATA_DIR:./data}/worklog.db}
 
 logging:
   level:

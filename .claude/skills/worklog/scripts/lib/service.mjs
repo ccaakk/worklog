@@ -123,22 +123,16 @@ export function readAllLogs(paths) {
 
 export function classifyHint(logText) {
   const text = String(logText || '');
-  if (/access denied for user/i.test(text)) {
-    return 'MySQL 用户名或密码不正确。请从开始菜单运行“配置记工数据库”核对账号密码。';
-  }
-  if (/communications link failure|connection refused|unknownhostexception|could not create connection to database server/i.test(text)) {
-    return '连接不上 MySQL。请确认 MySQL 8 已启动，并检查“配置记工数据库”里的地址和端口。';
+  if (/sqlite|unable to open database file|attempt to write a readonly database|disk i\/o error/i.test(text)) {
+    return '无法打开或写入本机数据文件。请检查数据目录（默认 %USERPROFILE%\\.worklog\\data）的权限、磁盘空间，或文件是否被其他程序占用。';
   }
   if (/port \d+ was already in use|address already in use|bindexception/i.test(text)) {
-    return '端口被其他程序占用。请关闭占用端口的程序，或运行“配置记工数据库”换一个端口。';
-  }
-  if (/unknown database/i.test(text)) {
-    return '数据库不存在，且当前 MySQL 账号无权自动创建。请换用有权限的账号，或先手工创建数据库。';
+    return '端口被其他程序占用。请关闭占用端口的程序，或运行“配置记工端口”换一个端口。';
   }
   if (/需要 java 21|unsupportedclassversionerror|class file version/i.test(text)) {
     return '内置 Java 运行时与程序不匹配，请重新运行安装包。';
   }
-  return '服务启动失败。请查看日志尾部，或运行“配置记工数据库”检查 MySQL 设置。';
+  return '服务启动失败。请查看日志尾部，或运行“配置记工端口”检查端口设置。';
 }
 
 export function readPidFile(paths) {

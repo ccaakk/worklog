@@ -4,26 +4,30 @@ import jakarta.annotation.PostConstruct;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.List;
 
 @Component
 public class DatabaseSchema {
     private final JdbcTemplate jdbc;
+    private final WorklogProperties properties;
 
-    public DatabaseSchema(JdbcTemplate jdbc) {
+    public DatabaseSchema(JdbcTemplate jdbc, WorklogProperties properties) {
         this.jdbc = jdbc;
+        this.properties = properties;
     }
 
     private static final List<String> TABLES = List.of(
             """
             CREATE TABLE IF NOT EXISTS notes (
               id VARCHAR(64) PRIMARY KEY,
-              raw_text LONGTEXT NOT NULL,
+              raw_text TEXT NOT NULL,
               captured_at VARCHAR(32) NOT NULL,
               captured_on CHAR(10) NOT NULL,
-              client_request_id VARCHAR(200) NULL,
-              UNIQUE KEY idx_notes_request (client_request_id)
-            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
+              client_request_id VARCHAR(200) NULL
+            )
             """,
             """
             CREATE TABLE IF NOT EXISTS proposals (
@@ -38,22 +42,21 @@ public class DatabaseSchema {
               confirmed_via VARCHAR(32) NULL,
               created_at VARCHAR(32) NOT NULL,
               decided_at VARCHAR(32) NULL,
-              UNIQUE KEY uq_proposals_note_attempt (note_id, attempt),
+              UNIQUE (note_id, attempt),
               CONSTRAINT fk_proposals_note FOREIGN KEY (note_id) REFERENCES notes(id),
               CONSTRAINT chk_proposals_status CHECK (status IN ('organizing','pending','applied','partially_applied','discarded','failed'))
-            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
+            )
             """,
             """
             CREATE TABLE IF NOT EXISTS proposal_changes (
               id VARCHAR(64) PRIMARY KEY,
               proposal_id VARCHAR(64) NOT NULL,
               `position` INT NOT NULL,
-              change_json LONGTEXT NOT NULL,
+              change_json TEXT NOT NULL,
               decision VARCHAR(16) NULL,
-              KEY idx_changes_proposal (proposal_id, `position`),
               CONSTRAINT fk_changes_proposal FOREIGN KEY (proposal_id) REFERENCES proposals(id) ON DELETE CASCADE,
               CONSTRAINT chk_changes_decision CHECK (decision IS NULL OR decision IN ('accepted','ignored'))
-            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
+            )
             """,
             """
             CREATE TABLE IF NOT EXISTS items (
@@ -66,58 +69,53 @@ public class DatabaseSchema {
               created_at VARCHAR(32) NOT NULL,
               updated_at VARCHAR(32) NOT NULL,
               merged_into VARCHAR(64) NULL,
-              KEY idx_items_merged (merged_into),
               CONSTRAINT fk_items_merged FOREIGN KEY (merged_into) REFERENCES items(id),
               CONSTRAINT chk_items_status CHECK (status IN ('planned','in_progress','blocked','done','dropped')),
               CONSTRAINT chk_items_progress CHECK (progress IS NULL OR (progress >= 0 AND progress <= 100)),
               CONSTRAINT chk_items_basis CHECK (progress_basis IS NULL OR progress_basis IN ('stated','confirmed_estimate'))
-            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
+            )
             """,
             """
             CREATE TABLE IF NOT EXISTS item_events (
-              id BIGINT AUTO_INCREMENT PRIMARY KEY,
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
               item_id VARCHAR(64) NOT NULL,
               occurred_on CHAR(10) NOT NULL,
               recorded_at VARCHAR(32) NOT NULL,
               kind VARCHAR(16) NOT NULL,
-              activity TINYINT NOT NULL,
-              patch_json LONGTEXT NOT NULL,
-              before_json LONGTEXT NULL,
+              activity INTEGER NOT NULL,
+              patch_json TEXT NOT NULL,
+              before_json TEXT NULL,
               summary VARCHAR(1000) NOT NULL,
               evidence VARCHAR(2000) NULL,
               note_id VARCHAR(64) NULL,
               proposal_id VARCHAR(64) NULL,
               actor VARCHAR(16) NOT NULL,
-              KEY idx_events_item_date (item_id, occurred_on, recorded_at, id),
-              KEY idx_events_date (occurred_on),
               CONSTRAINT fk_events_item FOREIGN KEY (item_id) REFERENCES items(id),
               CONSTRAINT chk_events_kind CHECK (kind IN ('create','update','merge')),
               CONSTRAINT chk_events_activity CHECK (activity IN (0,1)),
               CONSTRAINT chk_events_actor CHECK (actor IN ('agent','manual','system'))
-            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
+            )
             """,
             """
             CREATE TABLE IF NOT EXISTS item_aliases (
               alias_id VARCHAR(64) PRIMARY KEY,
               item_id VARCHAR(64) NOT NULL,
-              KEY idx_aliases_item (item_id),
               CONSTRAINT fk_aliases_alias FOREIGN KEY (alias_id) REFERENCES items(id),
               CONSTRAINT fk_aliases_item FOREIGN KEY (item_id) REFERENCES items(id)
-            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
+            )
             """,
             """
             CREATE TABLE IF NOT EXISTS item_names (
-              id BIGINT AUTO_INCREMENT PRIMARY KEY,
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
               item_id VARCHAR(64) NOT NULL,
               name VARCHAR(500) NOT NULL,
               normalized_name VARCHAR(500) NOT NULL,
               source VARCHAR(16) NOT NULL,
               created_at VARCHAR(32) NOT NULL,
-              UNIQUE KEY uq_names_item_norm (item_id, normalized_name),
-              KEY idx_names_norm (normalized_name),
+              UNIQUE (item_id, normalized_name),
               CONSTRAINT fk_names_item FOREIGN KEY (item_id) REFERENCES items(id),
               CONSTRAINT chk_names_source CHECK (source IN ('create','rename','merge','backfill'))
-            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
+            )
             """,
             """
             CREATE TABLE IF NOT EXISTS reports (
@@ -129,18 +127,38 @@ public class DatabaseSchema {
               generated_at VARCHAR(32) NOT NULL,
               finalized_at VARCHAR(32) NOT NULL,
               fingerprint CHAR(64) NOT NULL,
-              payload_json LONGTEXT NOT NULL,
-              markdown LONGTEXT NOT NULL,
+              payload_json TEXT NOT NULL,
+              markdown TEXT NOT NULL,
               file_path VARCHAR(500) NOT NULL,
-              UNIQUE KEY uq_reports_period_version (kind, period_start, period_end, version),
+              UNIQUE (kind, period_start, period_end, version),
               CONSTRAINT chk_reports_kind CHECK (kind IN ('weekly','monthly','custom'))
-            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
+            )
             """
+    );
+
+    private static final List<String> INDEXES = List.of(
+            "CREATE INDEX IF NOT EXISTS idx_changes_proposal ON proposal_changes (proposal_id, `position`)",
+            "CREATE INDEX IF NOT EXISTS idx_items_merged ON items (merged_into)",
+            "CREATE INDEX IF NOT EXISTS idx_events_item_date ON item_events (item_id, occurred_on, recorded_at, id)",
+            "CREATE INDEX IF NOT EXISTS idx_events_date ON item_events (occurred_on)",
+            "CREATE INDEX IF NOT EXISTS idx_aliases_item ON item_aliases (item_id)",
+            "CREATE INDEX IF NOT EXISTS idx_names_norm ON item_names (normalized_name)"
     );
 
     @PostConstruct
     public void ensureSchema() {
+        Path dbFile = properties.dbFilePath();
+        if (dbFile.getParent() != null) {
+            try {
+                Files.createDirectories(dbFile.getParent());
+            } catch (IOException ex) {
+                throw new IllegalStateException("无法创建数据目录：" + dbFile.getParent(), ex);
+            }
+        }
         for (String ddl : TABLES) {
+            jdbc.execute(ddl);
+        }
+        for (String ddl : INDEXES) {
             jdbc.execute(ddl);
         }
         // Additive upgrades for databases created by an older backend.
@@ -154,21 +172,21 @@ public class DatabaseSchema {
     }
 
     private void ensureColumn(String table, String column, String definition) {
-        Integer count = jdbc.queryForObject(
-                "SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?",
-                Integer.class, table, column
+        List<String> columns = jdbc.query(
+                "PRAGMA table_info(" + table + ")",
+                (rs, rowNum) -> rs.getString("name")
         );
-        if (count == null || count == 0) {
+        if (!columns.contains(column)) {
             jdbc.execute("ALTER TABLE " + table + " ADD COLUMN " + column + " " + definition);
         }
     }
 
     private void ensureUniqueIndex(String table, String index, String column) {
-        Integer count = jdbc.queryForObject(
-                "SELECT COUNT(*) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND INDEX_NAME = ?",
-                Integer.class, table, index
+        List<String> indexes = jdbc.query(
+                "PRAGMA index_list(" + table + ")",
+                (rs, rowNum) -> rs.getString("name")
         );
-        if (count == null || count == 0) {
+        if (!indexes.contains(index)) {
             jdbc.execute("CREATE UNIQUE INDEX " + index + " ON " + table + " (" + column + ")");
         }
     }

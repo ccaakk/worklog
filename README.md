@@ -3,10 +3,10 @@
 把随口说的工作原话记下来，交给 Claude Code 整理成「事项 + 进展建议」，你确认后才入账；周报、月报和进度由程序按已确认的记录算出来。
 
 - **后端**：Java 21 + Spring Boot 3.5 + Maven Wrapper，本机 REST API，只监听 `127.0.0.1:8787`；发布构建（`-Pdist`）会把编译好的前端一起打进 jar
-- **数据库**：本机 MySQL 8（默认 `127.0.0.1:3306`，`root` / `1234`，库名 `worklog`，首次启动自动建库建表）
+- **数据库**：内嵌 SQLite 单文件库（`sqlite-jdbc`，默认 `data/worklog.db`，首次启动自动建库建表，无需安装任何数据库服务）
 - **前端**：独立的 React 19 + Vite 8 + TypeScript 项目（`frontend/`）；开发时前后端分离，安装版由 jar 在同源根路径托管
 - **整理 agent**：Claude Code 的 `worklog` skill + 命令行，只调用受 token 保护的 `/api/agent/**`，不直接改库、不直接改事项
-- **分发**：`scripts/build-installer.mjs` 用 Inno Setup 6 打成 `release/Worklog-Setup-1.0.0.exe`，内置精简 JRE、便携 Node 和 skill，安装时可选目录，接收者只需自备 MySQL 8
+- **分发**：`scripts/build-installer.mjs` 用 Inno Setup 6 打成 `release/Worklog-Setup-1.0.0.exe`，内置精简 JRE、便携 Node 和 skill，安装时可选目录，接收者无需安装任何数据库
 
 网站和 Java 服务都**不调用任何模型**。聊天里出的只是建议；确认后服务端才追加事件，事项当前状态由历史事件还原。
 
@@ -19,8 +19,9 @@ worklog-agent/
     src/test/java/com/worklog/     JUnit 5 + MockMvc 测试
     src/main/resources/application.yml
     data/agent-token               代理接口 Bearer token（首次启动生成，勿外传）
-    data/backups/                  mysqldump 临时目录
-    data/legacy/worklog.db         迁移前的 SQLite 备份（只读留档）
+    data/worklog.db                内嵌 SQLite 数据库（首次启动自动创建）
+    data/backups/                  备份/导出临时目录
+    data/legacy/worklog.db         原型阶段的 SQLite 留档（只读）
     reports/                       定稿报告 Markdown
     run.cmd / run.sh               启动脚本（自动寻找 JDK 21）
   frontend/                        React 前端
@@ -31,7 +32,6 @@ worklog-agent/
   scripts/
     install-worklog-skill.mjs      安装用户级 skill、包装脚本并写 CLI 配置（仓库模式 / 安装器模式）
     build-installer.mjs            构建 Windows 安装包（前端 + jar + jlink + Node + Inno Setup）
-    migrate-sqlite-to-mysql.mjs    旧 SQLite → MySQL 一次性迁移
   packaging/                       安装包材料（Inno 脚本、中文 isl、launcher、批处理、说明、许可）
   tests/cli/                       CLI / 服务管理 / 安装注册的 node:test 测试
   release/                         安装包构建产物（已 gitignore）
@@ -39,11 +39,9 @@ worklog-agent/
 
 ## 启动
 
-前置：JDK 21、Node.js 20+（需含 `fetch`）、MySQL 8（`mysqldump` 和 `mysql` 在 PATH 中，或通过环境变量指定）。
+前置：JDK 21、Node.js 20+（需含 `fetch`）。数据库已内嵌（SQLite 单文件，首次启动自动创建 `data/worklog.db`），无需安装。
 
-1. **启动 MySQL**，确认 `127.0.0.1:3306` 可用，账号 `root`、密码 `1234`。
-
-2. **启动后端**（任选其一，都要在 `backend/` 目录下运行，默认数据目录和报告目录是相对路径）：
+1. **启动后端**（任选其一，都要在 `backend/` 目录下运行，默认数据目录和报告目录是相对路径）：
 
    ```bash
    # Git Bash
@@ -66,9 +64,9 @@ worklog-agent/
    "/c/Users/admin/.jdks/ms-21.0.12.1/bin/java" -jar target/worklog-backend-1.0.0.jar
    ```
 
-   启动后访问 `http://127.0.0.1:8787/api/status` 应返回 JSON；首次启动会自动创建 `worklog` 库、表和 `backend/data/agent-token`。`run.cmd` / `run.sh` 会优先使用本机已有的 `%USERPROFILE%\.jdks\ms-21.0.12.1`（存在时，即使系统 `JAVA_HOME` 指向 Java 8）；不同机器请把 `JAVA_HOME` 设为 JDK 21 目录，或给 `run.cmd` 设置 `WORKLOG_JAVA_HOME`。
+   启动后访问 `http://127.0.0.1:8787/api/status` 应返回 JSON；首次启动会自动创建 `backend/data/worklog.db`（库表）和 `backend/data/agent-token`。`run.cmd` / `run.sh` 会优先使用本机已有的 `%USERPROFILE%\.jdks\ms-21.0.12.1`（存在时，即使系统 `JAVA_HOME` 指向 Java 8）；不同机器请把 `JAVA_HOME` 设为 JDK 21 目录，或给 `run.cmd` 设置 `WORKLOG_JAVA_HOME`。
 
-3. **启动前端**：
+2. **启动前端**：
 
    ```bash
    cd frontend
@@ -174,7 +172,7 @@ wl report-preview --preset this_week
 
 ## Windows 安装包（分发给他人）
 
-构建机要求：Node.js 20+（x64）、JDK 21（`WORKLOG_JDK_HOME`、`JAVA_HOME` 或 `%USERPROFILE%\.jdks\ms-21.0.12.1`）、Inno Setup 6（`WORKLOG_ISCC`、PATH 或默认安装目录；本机未装时可用 `winget install --id JRSoftware.InnoSetup -e` 或官方安装包）。接收者不需要 Java、Node 或 Maven，只需要本机 MySQL 8。
+构建机要求：Node.js 20+（x64）、JDK 21（`WORKLOG_JDK_HOME`、`JAVA_HOME` 或 `%USERPROFILE%\.jdks\ms-21.0.12.1`）、Inno Setup 6（`WORKLOG_ISCC`、PATH 或默认安装目录；本机未装时可用 `winget install --id JRSoftware.InnoSetup -e` 或官方安装包）。接收者不需要 Java、Node、Maven 或任何数据库。
 
 ```bash
 node scripts/build-installer.mjs
@@ -186,10 +184,10 @@ node scripts/build-installer.mjs
 
 - 每用户安装（`PrivilegesRequired=lowest`，无需管理员），向导里可选目录（默认 `%LOCALAPPDATA%\Programs\worklog`），支持空格和中文路径；脚本与中文语言文件在 `packaging/installer/`。
 - 安装时把 `<install_dir>`、`<data_root>` 写入 `~/.worklog/config.json` 的 `service` 字段，生成 `~/.claude/skills/worklog/scripts/worklog` 包装脚本（固定使用内置 `node.exe`）。**jar 位置由安装器记录，不靠猜。**
-- 快捷方式：开始菜单“记工”“配置记工数据库”“停止记工”“修复 Claude Code 集成”，可选桌面“记工”。
-- 用户数据默认在 `%USERPROFILE%\.worklog\`：`config.json`、`worklog.env`、`data\agent-token`、`data\worklog.log`、`data\worklog-boot.log`、`data\worklog.pid`、`data\backups\`、`reports\`。程序目录与数据目录分离。
+- 快捷方式：开始菜单“记工”“配置记工端口”“停止记工”“修复 Claude Code 集成”，可选桌面“记工”。
+- 用户数据默认在 `%USERPROFILE%\.worklog\`：`config.json`、`worklog.env`、`data\worklog.db`（内嵌 SQLite 数据库）、`data\agent-token`、`data\worklog.log`、`data\worklog-boot.log`、`data\worklog.pid`、`data\backups\`、`reports\`。程序目录与数据目录分离。
 - 再次运行安装包（同目录）升级：`PrepareToInstall` 先用旧目录的 `launcher.mjs stop --no-pause` 停服务（安装器隐藏运行时也带控制台，不能让 launcher 等回车），Inno 覆盖文件后重新注册；不覆盖 `worklog.env`，不删除数据。卸载前 `launcher.mjs uninstall` 会停服务、只移除本安装目录注册的 skill 与 `config.json` 中的记工字段（没有其他字段则删除文件），保留 `worklog.env`、`data\`、`reports\`；安装程序自己记录的文件会删除，可能留下几个空目录，可手工删除。移动安装目录后，到新目录运行 `修复ClaudeCode集成.cmd`（开始菜单快捷方式仍指向旧目录）或重新运行安装包重新指向；包装脚本找不到内置 `node.exe` 时会尝试系统 `node` 让 CLI 报 `stale_service`，没有系统 `node` 时直接提示到新目录运行修复脚本。
-- `packaging/tools/launcher.mjs` 命令：`install | start | stop | configure | repair | uninstall`。`configure` 交互修改 MySQL 地址/端口/库名/用户/密码、`mysqldump` 路径（自动在 `C:\Program Files\MySQL\MySQL Server 8*` 里找）和记工网页端口；先停服务，原子写 `worklog.env`，端口变化时同步 `base_url`，再按新配置 `ensure` 并给出失败原因。批处理文件保持 ASCII + CRLF，所有中文提示在 Node 里输出。
+- `packaging/tools/launcher.mjs` 命令：`install | start | stop | configure | repair | uninstall`。`configure` 交互修改记工网页端口；先停服务，原子写 `worklog.env`（并清掉旧安装遗留的 `WORKLOG_DB_*`/`WORKLOG_MYSQLDUMP` 键），端口变化时同步 `base_url`，再按新配置 `ensure` 并给出失败原因。批处理文件保持 ASCII + CRLF，所有中文提示在 Node 里输出。
 - 分发边界：jar 是编译产物，前端是构建产物，skill/CLI 是可读文本（Claude Code 必须能读）；不包含开发源码仓库、测试、开发数据或开发 token。安装包未签名，首次运行可能触发 SmartScreen“未知发布者”，需在说明里告知用户。
 - 计入了安装包的许可说明：`packaging/licenses/`（Node、React 许可全文与第三方组件清单；JDK 完整 legal 随 jlink 运行时位于 `runtime/jre/legal/`）。
 
@@ -202,20 +200,15 @@ node scripts/build-installer.mjs
 - **本机访问限制**：服务只绑定 `127.0.0.1`；`HostHeaderFilter` 只接受 `127.0.0.1`、`localhost`、`[::1]`（不限端口，兼容 Vite 代理），其余 Host 一律 403，防止 DNS rebinding。`GET /api/status` 返回 `"app":"worklog-agent"`，供 CLI 确认端口上跑的是本服务而不是别的程序。
 - 报告指纹兼容旧版 Node 实现：相同已经确认的事实、周期和时区算出相同指纹；旧的已定稿报告不会被误判为过期。
 
-## 数据、备份与迁移
+## 数据、备份与恢复
 
-- **MySQL**：库 `worklog`，表 `notes / proposals / proposal_changes / items / item_events / item_aliases / reports`。事件表 `item_events` 只追加；事项表和报告投影由事件重放/生成。
+- **SQLite 单文件库**：默认 `data/worklog.db`（开发模式 `backend/data/worklog.db`，安装版 `%USERPROFILE%\.worklog\data\worklog.db`），WAL 模式 + `foreign_keys=on` + 10s `busy_timeout`。表：`notes / proposals / proposal_changes / items / item_events / item_aliases / item_names / reports`。事件表 `item_events` 只追加；事项表和报告投影由事件重放/生成。建表与增量升级在 `DatabaseSchema` 启动时幂等执行。
 - **网页侧栏下载**：
-  - 「备份数据库」→ `GET /api/backup/database`，服务端用 `mysqldump --single-transaction`（凭据写入临时 `--defaults-extra-file`，用完删除）流式下载 `.sql`；
+  - 「数据库备份」→ `GET /api/backup/database`，服务端用 `VACUUM INTO` 生成一致性快照，下载 `worklog-<时间>.sqlite`；
   - 「导出全部 JSON」→ `GET /api/backup/json`，按表导出可读 JSON。
+- **恢复**：先停止服务，把备份文件覆盖回 `worklog.db`（同时删除同目录的 `worklog.db-wal`、`worklog.db-shm`），再重新启动。
 - **报告文件**：开发模式在 `backend/reports/<weekly|monthly>/<期间>.md`；安装版在 `%USERPROFILE%\.worklog\reports\<weekly|monthly>\<期间>.md`。修订版带 `-v2` 等后缀，数据库同时存相对路径、内容、指纹和 Markdown。
-- **安装版数据目录**：`%USERPROFILE%\.worklog\` 下另有 `config.json`（CLI/launcher 指针）、`worklog.env`（MySQL 与端口配置）、`data\worklog.log`、`data\worklog-boot.log`、`data\worklog.pid`、`data\backups\`。CLI 启动 Java 时会注入绝对路径 `WORKLOG_DATA_DIR`、`WORKLOG_REPORT_DIR`、`WORKLOG_BACKUP_DIR`，因此不依赖工作目录。
-- **旧数据迁移**：原型阶段的 SQLite 留档在 `backend/data/legacy/worklog.db`。如需重新导入：
-
-  ```bash
-  # 需要 Node 22+（内置 node:sqlite）和 PATH 中的 mysql 客户端；--replace 会先清空 MySQL 目标表
-  node scripts/migrate-sqlite-to-mysql.mjs --sqlite backend/data/legacy/worklog.db --replace
-  ```
+- **安装版数据目录**：`%USERPROFILE%\.worklog\` 下另有 `config.json`（CLI/launcher 指针）、`worklog.env`（端口与运行配置）、`data\worklog.log`、`data\worklog-boot.log`、`data\worklog.pid`、`data\backups\`。CLI 启动 Java 时会注入绝对路径 `WORKLOG_DATA_DIR`、`WORKLOG_REPORT_DIR`、`WORKLOG_BACKUP_DIR`，`WORKLOG_DB_PATH` 默认取 `${WORKLOG_DATA_DIR}/worklog.db`，因此不依赖工作目录。
 
 ## 测试
 
@@ -224,9 +217,9 @@ cd backend
 JAVA_HOME=/c/Users/admin/.jdks/ms-21.0.12.1 ./mvnw test
 ```
 
-测试使用独立的 MySQL 库 `worklog_test`（`backend/src/test/resources/application.yml`，同样自动建库），每个用例前清空表，不会动 `worklog` 里的数据。共 50 个用例，覆盖：账本重放、合并、建议校验/部分确认/幂等、事项名称规范化/历史名称与指认 `verdict`、查询流程、报告的周期边界/完成定义/排除项/平均口径/合并去重/定稿与修订/指纹冲突、token 鉴权、status 的 `app` 标记、Host 头过滤、代理无直接事项写入口、网页/CC 确认渠道、备份导出。
+测试使用独立的 SQLite 文件 `backend/target/test-data/worklog.db`（`backend/src/test/resources/application.yml`），不需要安装任何数据库；每个用例前清空表，不会动 `backend/data/worklog.db` 里的数据。共 51 个用例，覆盖：账本重放、合并、建议校验/部分确认/幂等、事项名称规范化/历史名称与指认 `verdict`、查询流程、报告的周期边界/完成定义/排除项/平均口径/合并去重/定稿与修订/指纹冲突、token 鉴权、status 的 `app` 标记、Host 头过滤、代理无直接事项写入口、网页/CC 确认渠道、备份导出。
 
-CLI、服务管理与安装注册测试（Node 20+，使用临时目录和假探针，不需要 MySQL）：
+CLI、服务管理与安装注册测试（Node 20+，使用临时目录和假探针，不需要启动后端）：
 
 ```bash
 node --test tests/cli/*.test.mjs
@@ -239,20 +232,17 @@ node --test tests/cli/*.test.mjs
 | 变量 | 默认 | 说明 |
 | --- | --- | --- |
 | `WORKLOG_PORT` | `8787` | 后端端口（始终绑定 `127.0.0.1`） |
-| `WORKLOG_DB_HOST` / `WORKLOG_DB_PORT` | `127.0.0.1` / `3306` | MySQL 地址 |
-| `WORKLOG_DB_NAME` | `worklog` | 数据库名（`createDatabaseIfNotExist=true`） |
-| `WORKLOG_DB_USER` / `WORKLOG_DB_PASSWORD` | `root` / `1234` | MySQL 账号密码；本机使用，可按需覆盖 |
 | `WORKLOG_TZ` | 系统时区 | 计算「今天」、周/月周期用的时区 |
 | `WORKLOG_DATA_DIR` | `./data` | 相对后端工作目录 |
+| `WORKLOG_DB_PATH` | `${WORKLOG_DATA_DIR}/worklog.db` | SQLite 数据库文件路径 |
 | `WORKLOG_REPORT_DIR` | `./reports` | 定稿 Markdown 目录 |
-| `WORKLOG_BACKUP_DIR` | `./data/backups` | mysqldump 临时目录 |
+| `WORKLOG_BACKUP_DIR` | `./data/backups` | 备份/导出临时目录 |
 | `WORKLOG_TOKEN_FILE` | `backend/data/agent-token` | 代理 token 文件 |
-| `WORKLOG_MYSQLDUMP` | `mysqldump` | mysqldump 可执行文件路径 |
 | `WORKLOG_API_URL` | `http://127.0.0.1:8787` | 仅前端 Vite 代理读取 |
 
 CLI 另外支持 `WORKLOG_CONFIG`（默认 `~/.worklog/config.json`）、`WORKLOG_AGENT_URL`、`WORKLOG_TOKEN_FILE`、`WORKLOG_TOKEN`。
 
-安装版把这些配置写在 `<data_root>\worklog.env`（`KEY=VALUE`，值取第一个 `=` 后的全部内容并 trim，不支持引号或变量展开）：`WORKLOG_PORT`、`WORKLOG_DB_HOST`、`WORKLOG_DB_PORT`、`WORKLOG_DB_NAME`、`WORKLOG_DB_USER`、`WORKLOG_DB_PASSWORD`、`WORKLOG_MYSQLDUMP`、`WORKLOG_TZ`。`_run` 启动 Java 时会移除继承的 `WORKLOG_*`/`LOGGING_*` 环境变量，只用 env 文件、`install_dir`/`data_root` 推导出的绝对目录和 `LOGGING_FILE_NAME`，避免终端里的同名环境变量污染托管服务。`config.json` 的 `service.install_dir` / `service.data_root` 指向实际目录，`base_url` 的端口必须与 `WORKLOG_PORT` 一致，否则 `ensure` 直接报 `port_mismatch` 并提示修复/重新配置。
+安装版把这些配置写在 `<data_root>\worklog.env`（`KEY=VALUE`，值取第一个 `=` 后的全部内容并 trim，不支持引号或变量展开）：`WORKLOG_PORT`、`WORKLOG_TZ`。`_run` 启动 Java 时会移除继承的 `WORKLOG_*`/`LOGGING_*` 环境变量，只用 env 文件、`install_dir`/`data_root` 推导出的绝对目录和 `LOGGING_FILE_NAME`，避免终端里的同名环境变量污染托管服务。`config.json` 的 `service.install_dir` / `service.data_root` 指向实际目录，`base_url` 的端口必须与 `WORKLOG_PORT` 一致，否则 `ensure` 直接报 `port_mismatch` 并提示修复/重新配置。
 
 ## 统计口径（摘要）
 

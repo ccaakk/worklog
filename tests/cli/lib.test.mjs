@@ -13,10 +13,10 @@ function tempFile(t, name) {
 }
 
 test('parseEnvFile: BOM, comments, blanks, first "=" split and trimming', () => {
-  const text = '\uFEFF# comment\r\n\r\n WORKLOG_PORT = 8787 \r\nWORKLOG_DB_PASSWORD=a=b#c\r\nnot a pair\r\n1BAD=x\r\nEMPTY=\r\n';
+  const text = '\uFEFF# comment\r\n\r\n WORKLOG_PORT = 8787 \r\nEXTRA_VALUE=a=b#c\r\nnot a pair\r\n1BAD=x\r\nEMPTY=\r\n';
   assert.deepEqual(parseEnvFile(text), {
     WORKLOG_PORT: '8787',
-    WORKLOG_DB_PASSWORD: 'a=b#c',
+    EXTRA_VALUE: 'a=b#c',
     EMPTY: '',
   });
 });
@@ -27,19 +27,13 @@ test('readEnvFile returns empty object when missing', (t) => {
 
 test('renderEnvFile keeps header, known order and extra keys; writeEnvFileAtomic round-trips', (t) => {
   const file = tempFile(t, 'nested/worklog.env');
-  const values = { ...ENV_DEFAULTS, WORKLOG_PORT: '9000', WORKLOG_DB_PASSWORD: ' p#ss=word ', EXTRA_FLAG: 'yes', 'bad key': 'no' };
+  const values = { ...ENV_DEFAULTS, WORKLOG_PORT: '9000', EXTRA_VALUE: ' p#ss=word ', EXTRA_FLAG: 'yes', 'bad key': 'no' };
   const rendered = renderEnvFile(values);
   assert.match(rendered, /^# 记工/);
   assert.match(rendered, /\r\n/);
   const keys = rendered.split('\r\n').filter((line) => line && !line.startsWith('#')).map((line) => line.split('=')[0]);
-  assert.deepEqual(keys.slice(0, 8), [
+  assert.deepEqual(keys.slice(0, 2), [
     'WORKLOG_PORT',
-    'WORKLOG_DB_HOST',
-    'WORKLOG_DB_PORT',
-    'WORKLOG_DB_NAME',
-    'WORKLOG_DB_USER',
-    'WORKLOG_DB_PASSWORD',
-    'WORKLOG_MYSQLDUMP',
     'WORKLOG_TZ',
   ]);
   assert.ok(keys.includes('EXTRA_FLAG'));
@@ -49,7 +43,7 @@ test('renderEnvFile keeps header, known order and extra keys; writeEnvFileAtomic
   assert.deepEqual(readEnvFile(file), {
     ...ENV_DEFAULTS,
     WORKLOG_PORT: '9000',
-    WORKLOG_DB_PASSWORD: 'p#ss=word',
+    EXTRA_VALUE: 'p#ss=word',
     EXTRA_FLAG: 'yes',
   });
 });

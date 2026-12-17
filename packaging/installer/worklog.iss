@@ -53,7 +53,7 @@ Source: "{#StageDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs c
 
 [Icons]
 Name: "{group}\记工"; Filename: "{app}\启动记工.cmd"; WorkingDir: "{app}"; Comment: "启动记工服务并打开网页"
-Name: "{group}\配置记工数据库"; Filename: "{app}\配置记工数据库.cmd"; WorkingDir: "{app}"; Comment: "修改 MySQL 连接与记工网页端口"
+Name: "{group}\配置记工端口"; Filename: "{app}\配置记工端口.cmd"; WorkingDir: "{app}"; Comment: "修改记工网页端口"
 Name: "{group}\停止记工"; Filename: "{app}\停止记工.cmd"; WorkingDir: "{app}"; Comment: "停止后台记工服务"
 Name: "{group}\修复 Claude Code 集成"; Filename: "{app}\修复ClaudeCode集成.cmd"; WorkingDir: "{app}"; Comment: "重新注册 Claude Code skill 与配置指针"
 Name: "{group}\使用说明"; Filename: "{app}\README.md"; Comment: "打开使用说明"
@@ -119,7 +119,7 @@ begin
       '下一步：' + #13#10 +
       '1. 打开开始菜单“记工”，启动服务并打开网页（也可以勾选下方的“立即启动记工”）。' + #13#10 +
       '2. 重新打开 Claude Code 会话，在任意目录输入 /worklog；服务未运行时会自动启动。' + #13#10 +
-      '3. 如果本机 MySQL 8 不是默认的 root/1234、库名 worklog，请先运行开始菜单“配置记工数据库”。' + #13#10#13#10 +
+      '3. 数据保存在本机数据文件里，无需安装任何数据库。如需修改网页端口，可运行开始菜单“配置记工端口”。' + #13#10#13#10 +
       '用户数据保存在 %USERPROFILE%\.worklog，升级或卸载程序不会删除。' + #13#10 +
       '已有 Claude Code 会话需要重新打开后才能识别 skill。';
   end;

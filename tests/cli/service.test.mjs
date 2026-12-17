@@ -34,7 +34,7 @@ function setupService(t, { envPort = '8787', createFiles = true } = {}) {
     fs.writeFileSync(paths.java, 'java');
     fs.writeFileSync(
       paths.envFile,
-      `WORKLOG_PORT=${envPort}\r\nWORKLOG_DB_HOST=127.0.0.1\r\nWORKLOG_DB_PORT=3306\r\nWORKLOG_DB_NAME=worklog\r\nWORKLOG_DB_USER=root\r\nWORKLOG_DB_PASSWORD=1234\r\nWORKLOG_MYSQLDUMP=mysqldump\r\nWORKLOG_TZ=\r\n`,
+      `WORKLOG_PORT=${envPort}\r\nWORKLOG_TZ=\r\n`,
     );
   }
   return { root, installDir, dataRoot, service, paths };
@@ -299,9 +299,9 @@ test('ensureService: starter throwing yields spawn_failed with log tail', async 
   assert.match(result.log_tail, /boom line/);
 });
 
-test('ensureService: Java exits early -> exited with classified MySQL hint', async (t) => {
+test('ensureService: Java exits early -> exited with classified data file hint', async (t) => {
   const { service, paths } = setupService(t);
-  fs.writeFileSync(paths.logFile, 'java.sql.SQLException: Access denied for user \'root\'@\'localhost\'\n', 'utf8');
+  fs.writeFileSync(paths.logFile, 'org.sqlite.SQLiteException: [SQLITE_CANTOPEN] Unable to open database file\n', 'utf8');
   const { nowFn, sleepFn } = fakeClock();
   const result = await ensureService({
     baseUrl: BASE,
@@ -318,15 +318,15 @@ test('ensureService: Java exits early -> exited with classified MySQL hint', asy
   });
   assert.equal(result.state, 'failed');
   assert.equal(result.code, 'exited');
-  assert.match(result.hint, /用户名或密码/);
-  assert.match(result.log_tail, /Access denied/);
+  assert.match(result.hint, /数据文件/);
+  assert.match(result.log_tail, /Unable to open database file/);
 });
 
 test('ensureService: no pid appears within grace -> no_pid with log hint', async (t) => {
   const { service, paths } = setupService(t);
   fs.writeFileSync(
     paths.bootLogFile,
-    'Caused by: java.net.ConnectException: Connection refused (Connection refused)\n',
+    'org.sqlite.SQLiteException: [SQLITE_READONLY] attempt to write a readonly database\n',
     'utf8',
   );
   const { nowFn, sleepFn } = fakeClock();
@@ -344,8 +344,8 @@ test('ensureService: no pid appears within grace -> no_pid with log hint', async
   });
   assert.equal(result.state, 'failed');
   assert.equal(result.code, 'no_pid');
-  assert.match(result.hint, /连接不上 MySQL/);
-  assert.match(result.log_tail, /Connection refused/);
+  assert.match(result.hint, /数据文件/);
+  assert.match(result.log_tail, /readonly database/);
 });
 
 test('ensureService: alive but never ready -> timeout with log hint', async (t) => {
@@ -371,11 +371,8 @@ test('ensureService: alive but never ready -> timeout with log hint', async (t) 
 });
 
 test('classifyHint covers the documented startup failures', () => {
-  assert.match(classifyHint('Access denied for user'), /用户名或密码/);
-  assert.match(classifyHint('Communications link failure'), /连接不上 MySQL/);
-  assert.match(classifyHint('Connection refused'), /连接不上 MySQL/);
+  assert.match(classifyHint('org.sqlite.SQLiteException: [SQLITE_CANTOPEN] Unable to open database file'), /数据文件/);
   assert.match(classifyHint('Address already in use'), /端口被其他程序占用/);
-  assert.match(classifyHint('Unknown database worklog'), /数据库不存在/);
   assert.match(classifyHint('UnsupportedClassVersionError'), /Java 运行时/);
   assert.match(classifyHint('something else'), /服务启动失败/);
   assert.match(classifyHint(''), /服务启动失败/);

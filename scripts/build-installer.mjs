@@ -288,7 +288,7 @@ for (const name of ['node-LICENSE.txt', 'react-LICENSE.txt', 'THIRD-PARTY-NOTICE
 const launchers = [
   ['start.cmd', '启动记工.cmd'],
   ['stop.cmd', '停止记工.cmd'],
-  ['configure.cmd', '配置记工数据库.cmd'],
+  ['configure.cmd', '配置记工端口.cmd'],
   ['repair.cmd', '修复ClaudeCode集成.cmd'],
 ];
 for (const [sourceName, targetName] of launchers) {
@@ -309,7 +309,7 @@ const expectedTopLevel = new Set([
   'README.md',
   '启动记工.cmd',
   '停止记工.cmd',
-  '配置记工数据库.cmd',
+  '配置记工端口.cmd',
   '修复ClaudeCode集成.cmd',
 ]);
 const actualTopLevel = fs.readdirSync(stageDir);

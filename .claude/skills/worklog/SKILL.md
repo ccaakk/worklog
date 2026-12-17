@@ -28,7 +28,7 @@ wl save-note --stdin <<'JSON'
 JSON
 ```
 
-CLI 输出紧凑 JSON；失败时 stderr 输出 `{"error":"..."}` 并非零退出。不要自己拼 HTTP 请求，不要用 curl，不要打开浏览器，不要碰 MySQL，不要调用浏览器手动接口（`/api/items` 的 POST/PATCH 等）。
+CLI 输出紧凑 JSON；失败时 stderr 输出 `{"error":"..."}` 并非零退出。不要自己拼 HTTP 请求，不要用 curl，不要打开浏览器，不要碰本机数据文件，不要调用浏览器手动接口（`/api/items` 的 POST/PATCH 等）。
 
 ## 开工前：确保本机服务在运行
 
@@ -42,7 +42,7 @@ wl service ensure
 按返回 JSON 的 `state` 处理：
 
 - `already_running` / `started` / `unmanaged`：继续后续步骤。
-- `failed`：把 `hint` 和 `log_tail` 的核心内容如实告诉用户并停止；提示用户从开始菜单运行“配置记工数据库”检查 MySQL，或确认本机 MySQL 8 已启动。**不要循环重试，不要自行安装或启动 MySQL，不要改配置文件，不要碰数据库。**
+- `failed`：把 `hint` 和 `log_tail` 的核心内容如实告诉用户并停止；提示用户从开始菜单运行“配置记工端口”检查端口，或按 hint 里的提示处理数据文件问题。**不要循环重试，不要改配置文件，不要碰数据文件。**
 - 安装版首次启动要等 Java 起来（通常几秒，最多 45 秒），耐心等命令返回。
 
 托管模式下后续命令遇到连接被拒绝时，CLI 会自己拉起服务并只重试一次；如果仍报“连不上本机 worklog 服务”，再执行一次 `wl service ensure`，仍失败就按上面的 `failed` 规则报告。对 `confirm`、`submit-proposal`、`merge`、`report-finalize` 这类会写入的调用，如果错误是超时/服务没有响应（不是明确的连接被拒绝），不要盲目重复发送：先用 `wl status`、`wl proposal <id>` 或 `wl pending` 核对服务端实际状态，再如实告诉用户。开发模式（`ensure` 返回 `unmanaged`）不会自动启动服务；连不上时请用户手动启动后端（`backend/run.cmd` 或 `backend/run.sh`），不要假装成功。
@@ -170,6 +170,7 @@ wl service ensure
 1. 取用户指称那件事的名词短语作 `q` 调 `search`（去掉“查询/那个/任务/事项”等）。用户说的是旧叫法也照搜——改名、合并后的旧标题已登记为历史名称，会以 `alias_exact` 命中。
 2. 按 `verdict` 指认（见 `references/entity-resolution.md`）：`unique_strong` 用 `suggested_item_id`；`multiple_strong` / `fuzzy_only` 把候选列给用户确认是哪条；`none` 如实说没找到，可换 2–4 个更短的关键词再查一次，不要拿 `recent` 候选或别的事项冒充。
 3. 指认到唯一事项后调 `timeline <item-id>`，据 `item` 和 `events` 回答当前状态、进度（`progress_basis=confirmed_estimate` 标“估算”）、最近进展和依据原话。查询不新建、不改动任何事项，不出建议。
+   - 搜索结果会包含已放弃（`status=dropped`）的事项，回答时写明“已放弃”。如果用户说这件已放弃的事又重新开始了，按场景一先存原话、再出 `update` 建议把状态改回推进中，确认后才入账，不要擅自改。
 4. 如果用户问的是“我什么时候提过 xxx / 原话里说过没有”这类按原话全文找的问题：当前 `search` 只按事项名称（含历史名称）找事项，不检索原话全文。如实说明做不到，并请用户给出更具体的事项名或关键词再按名称找。
 
 ## 场景六：周报、月报、进度回顾

@@ -6,23 +6,11 @@ const KEY = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 export const ENV_KEYS = [
   'WORKLOG_PORT',
-  'WORKLOG_DB_HOST',
-  'WORKLOG_DB_PORT',
-  'WORKLOG_DB_NAME',
-  'WORKLOG_DB_USER',
-  'WORKLOG_DB_PASSWORD',
-  'WORKLOG_MYSQLDUMP',
   'WORKLOG_TZ',
 ];
 
 export const ENV_DEFAULTS = {
   WORKLOG_PORT: '8787',
-  WORKLOG_DB_HOST: '127.0.0.1',
-  WORKLOG_DB_PORT: '3306',
-  WORKLOG_DB_NAME: 'worklog',
-  WORKLOG_DB_USER: 'root',
-  WORKLOG_DB_PASSWORD: '1234',
-  WORKLOG_MYSQLDUMP: 'mysqldump',
   WORKLOG_TZ: '',
 };
 
@@ -52,8 +40,8 @@ export function readEnvFile(filePath) {
 export function renderEnvFile(values) {
   const keys = [...ENV_KEYS, ...Object.keys(values).filter((key) => KEY.test(key) && !ENV_KEYS.includes(key))];
   const lines = [
-    '# 记工（worklog）数据库与端口配置。',
-    '# 格式：KEY=VALUE；值不要加引号，也不支持变量展开。修改后重新运行“配置记工数据库”或重启服务。',
+    '# 记工（worklog）端口与运行配置。数据默认保存在同目录的 data\\worklog.db，无需安装数据库。',
+    '# 格式：KEY=VALUE；值不要加引号，也不支持变量展开。修改后重新运行“配置记工端口”或重启服务。',
   ];
   for (const key of keys) {
     if (!(key in values)) continue;

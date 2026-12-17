@@ -14,12 +14,6 @@ const INSTALLER_SRC = path.join(REPO, 'scripts', 'install-worklog-skill.mjs');
 const ENV_EXAMPLE = [
   '# 记工配置',
   'WORKLOG_PORT=8787',
-  'WORKLOG_DB_HOST=127.0.0.1',
-  'WORKLOG_DB_PORT=3306',
-  'WORKLOG_DB_NAME=worklog',
-  'WORKLOG_DB_USER=root',
-  'WORKLOG_DB_PASSWORD=1234',
-  'WORKLOG_MYSQLDUMP=mysqldump',
   'WORKLOG_TZ=',
   '',
 ].join('\r\n');
@@ -193,14 +187,7 @@ test('launcher configure: validates prompts, writes env/config atomically, keeps
   );
   const port = await startProbeServer(t);
   const input = [
-    '', // MySQL host -> keep 127.0.0.1
-    'abc', // invalid db port -> re-prompt
-    '3307', // valid new db port
-    'worklog_demo', // db name
-    'wl_user', // user
-    's3cret=#1', // password
-    '', // mysqldump -> keep
-    '3307', // web port conflicts with local MySQL port -> re-prompt
+    'abc', // invalid port -> re-prompt
     String(port), // valid web port
     '',
   ].join('\n');
@@ -208,18 +195,11 @@ test('launcher configure: validates prompts, writes env/config atomically, keeps
   const result = runLauncher(stage, ['configure'], { input });
   assert.equal(result.status, 0, result.stderr + result.stdout);
   assert.match(result.stdout, /端口必须是 1-65535 的数字/);
-  assert.match(result.stdout, /不能和本机 MySQL 端口/);
   assert.match(result.stdout, /服务已就绪/);
 
   const env = parseEnv(envFile);
   assert.deepEqual(env, {
     WORKLOG_PORT: String(port),
-    WORKLOG_DB_HOST: '127.0.0.1',
-    WORKLOG_DB_PORT: '3307',
-    WORKLOG_DB_NAME: 'worklog_demo',
-    WORKLOG_DB_USER: 'wl_user',
-    WORKLOG_DB_PASSWORD: 's3cret=#1',
-    WORKLOG_MYSQLDUMP: 'C:/custom/mysqldump.exe',
     WORKLOG_TZ: 'Asia/Shanghai',
     CUSTOM_FLAG: 'keep',
   });
@@ -239,27 +219,16 @@ test('launcher configure: validates prompts, writes env/config atomically, keeps
   assert.match(start.stdout, new RegExp(String(port)));
 });
 
-test('launcher configure: empty password via dash and new web port kept on same host', async (t) => {
+test('launcher configure: empty input keeps current port and adds no DB keys', async (t) => {
   const stage = stageInstall(t);
   assert.equal(runLauncher(stage, ['install']).status, 0);
+  const envFile = path.join(stage.dataRoot, 'worklog.env');
   const port = await startProbeServer(t);
-  const bytes = [
-    'db.example', // host
-    '3306',
-    'worklog',
-    'root',
-    '-', // clear password
-    '', // keep discovered/current mysqldump
-    String(port),
-    '',
-  ].join('\n');
-  const result = runLauncher(stage, ['configure'], { input: bytes });
+  const result = runLauncher(stage, ['configure'], { input: `${port}\n\n` });
   assert.equal(result.status, 0, result.stderr + result.stdout);
-  const env = parseEnv(path.join(stage.dataRoot, 'worklog.env'));
-  assert.equal(env.WORKLOG_DB_HOST, 'db.example');
-  assert.equal(env.WORKLOG_DB_PASSWORD, '');
+  const env = parseEnv(envFile);
   assert.equal(env.WORKLOG_PORT, String(port));
-  assert.ok(env.WORKLOG_MYSQLDUMP.length > 0);
+  assert.ok(!Object.keys(env).some((key) => key.startsWith('WORKLOG_DB') || key === 'WORKLOG_MYSQLDUMP'));
 });
 
 test('launcher stop: reports not running without touching anything', (t) => {

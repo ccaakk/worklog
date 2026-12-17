@@ -11,12 +11,7 @@ public class WorklogProperties {
     private String backupDir = "./data/backups";
     private String tokenFile = "";
     private String timezone = "";
-    private String dbName = "worklog";
-    private String dbHost = "127.0.0.1";
-    private int dbPort = 3306;
-    private String dbUser = "root";
-    private String dbPassword = "1234";
-    private String mysqldumpPath = "mysqldump";
+    private String dbPath = "";
 
     public String getDataDir() {
         return dataDir;
@@ -58,52 +53,12 @@ public class WorklogProperties {
         this.timezone = timezone;
     }
 
-    public String getDbName() {
-        return dbName;
+    public String getDbPath() {
+        return dbPath;
     }
 
-    public void setDbName(String dbName) {
-        this.dbName = dbName;
-    }
-
-    public String getDbHost() {
-        return dbHost;
-    }
-
-    public void setDbHost(String dbHost) {
-        this.dbHost = dbHost;
-    }
-
-    public int getDbPort() {
-        return dbPort;
-    }
-
-    public void setDbPort(int dbPort) {
-        this.dbPort = dbPort;
-    }
-
-    public String getDbUser() {
-        return dbUser;
-    }
-
-    public void setDbUser(String dbUser) {
-        this.dbUser = dbUser;
-    }
-
-    public String getDbPassword() {
-        return dbPassword;
-    }
-
-    public void setDbPassword(String dbPassword) {
-        this.dbPassword = dbPassword;
-    }
-
-    public String getMysqldumpPath() {
-        return mysqldumpPath;
-    }
-
-    public void setMysqldumpPath(String mysqldumpPath) {
-        this.mysqldumpPath = mysqldumpPath;
+    public void setDbPath(String dbPath) {
+        this.dbPath = dbPath;
     }
 
     public Path dataDirPath() {
@@ -123,6 +78,13 @@ public class WorklogProperties {
             return Path.of(tokenFile).toAbsolutePath().normalize();
         }
         return dataDirPath().resolve("agent-token");
+    }
+
+    public Path dbFilePath() {
+        if (dbPath != null && !dbPath.isBlank()) {
+            return Path.of(dbPath).toAbsolutePath().normalize();
+        }
+        return dataDirPath().resolve("worklog.db");
     }
 
     public String effectiveTimeZone() {

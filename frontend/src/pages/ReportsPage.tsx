@@ -441,7 +441,7 @@ function ReportBody({
                 })}
               </ul>
             )}
-            <p className="card-hint">每一版都冻结在 MySQL 里，Markdown 只是导出的副本。</p>
+            <p className="card-hint">每一版都冻结在本机数据文件里，Markdown 只是导出的副本。</p>
           </section>
         </aside>
       </div>

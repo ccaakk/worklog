@@ -283,7 +283,7 @@ public class WebController {
     @GetMapping("/backup/database")
     public ResponseEntity<byte[]> backupDatabase() {
         BackupService.BackupFile file = backups.dumpDatabase();
-        return download(file, "application/sql;charset=UTF-8");
+        return download(file, "application/vnd.sqlite3");
     }
 
     @GetMapping("/backup/json")

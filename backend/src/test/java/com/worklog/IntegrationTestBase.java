@@ -48,12 +48,11 @@ public abstract class IntegrationTestBase {
     @BeforeEach
     void cleanDatabase() {
         clock = 0;
-        jdbc.execute("SET FOREIGN_KEY_CHECKS=0");
         for (String table : new String[]{"reports", "item_names", "item_aliases", "item_events", "items",
                 "proposal_changes", "proposals", "notes"}) {
-            jdbc.execute("TRUNCATE TABLE " + table);
+            jdbc.execute("DELETE FROM " + table);
         }
-        jdbc.execute("SET FOREIGN_KEY_CHECKS=1");
+        jdbc.execute("DELETE FROM sqlite_sequence");
     }
 
     protected String recorded() {

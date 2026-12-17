@@ -1,9 +1,7 @@
 spring:
   datasource:
-    url: jdbc:mysql://127.0.0.1:3306/worklog_test?createDatabaseIfNotExist=true&useUnicode=true&characterEncoding=UTF-8&useSSL=false&allowPublicKeyRetrieval=true
-    username: root
-    password: 1234
-    driver-class-name: com.mysql.cj.jdbc.Driver
+    url: jdbc:sqlite:./target/test-data/worklog.db?journal_mode=WAL&busy_timeout=10000&foreign_keys=on
+    driver-class-name: org.sqlite.JDBC
     hikari:
       pool-name: worklog-test-pool
       maximum-pool-size: 4
@@ -18,9 +16,4 @@ worklog:
   backup-dir: ./target/test-backups
   token-file: ./target/test-data/agent-token
   timezone: Asia/Shanghai
-  db-name: worklog_test
-  db-host: 127.0.0.1
-  db-port: 3306
-  db-user: root
-  db-password: 1234
-  mysqldump-path: mysqldump
+  db-path: ./target/test-data/worklog.db

@@ -119,7 +119,7 @@ export default function App() {
           <div className="side-data">
             <span className="side-data-title">你的记录</span>
             <div className="side-data-actions">
-              <a href="/api/backup/database" title="下载可恢复的 MySQL 备份">
+              <a href="/api/backup/database" title="下载可恢复的数据库备份">
                 <Icon name="database" size={15} /> 备份数据库
               </a>
               <a href="/api/backup/json" title="下载一份可读的完整导出">
@@ -130,7 +130,7 @@ export default function App() {
 
           <p className="side-privacy">
             <Icon name="lock" size={14} />
-            数据保存在本机 MySQL。整理由 Claude Code 完成，建议经你确认才会入账。
+            数据保存在本机数据文件。整理由 Claude Code 完成，建议经你确认才会入账。
           </p>
         </aside>
 

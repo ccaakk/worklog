@@ -12,12 +12,6 @@ const SKILL_SRC = path.resolve(fileURLToPath(new URL('../../.claude/skills/workl
 const ENV_EXAMPLE = [
   '# 记工配置',
   'WORKLOG_PORT=8787',
-  'WORKLOG_DB_HOST=127.0.0.1',
-  'WORKLOG_DB_PORT=3306',
-  'WORKLOG_DB_NAME=worklog',
-  'WORKLOG_DB_USER=root',
-  'WORKLOG_DB_PASSWORD=1234',
-  'WORKLOG_MYSQLDUMP=mysqldump',
   'WORKLOG_TZ=',
   '',
 ].join('\r\n');
@@ -158,7 +152,7 @@ test('installer mode: reinstall preserves env and matching custom base_url, fixe
 
   // User edits connection settings through the configure launcher.
   const envFile = path.join(dataRoot, 'worklog.env');
-  const customEnv = 'WORKLOG_PORT=9123\r\nWORKLOG_DB_HOST=db.local\r\nWORKLOG_DB_PASSWORD=p@ss\r\n';
+  const customEnv = 'WORKLOG_PORT=9123\r\nWORKLOG_TZ=Asia/Shanghai\r\n';
   fs.writeFileSync(envFile, customEnv, 'utf8');
   fs.writeFileSync(
     configPath,
