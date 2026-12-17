@@ -37,7 +37,7 @@ export function ItemsPage() {
   const [categories, setCategories] = useState<string[]>([]);
   const [today, setToday] = useState('');
   const [loading, setLoading] = useState(true);
-  const [filter, setFilter] = useState<StatusFilter>('all');
+  const [filter, setFilter] = useState<StatusFilter>('in_progress');
   const [category, setCategory] = useState('all');
   const [search, setSearch] = useState('');
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -69,7 +69,11 @@ export function ItemsPage() {
     return items.filter((item) => {
       if (filter !== 'all' && item.status !== filter) return false;
       if (category !== 'all' && item.category !== category) return false;
-      if (query && !`${item.title} ${item.category ?? ''}`.toLowerCase().includes(query)) return false;
+      if (
+        query &&
+        !`${item.title} ${item.category ?? ''} ${STATUS_LABEL[item.status]}`.toLowerCase().includes(query)
+      )
+        return false;
       return true;
     });
   }, [items, filter, category, search]);

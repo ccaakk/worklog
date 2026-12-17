@@ -137,14 +137,30 @@ class ItemNameSearchTest extends IntegrationTestBase {
     }
 
     @Test
-    void droppedItemsAreHiddenAndDoneItemsAreSearchable() {
+    void droppedItemsAreSearchableAndDoneItemsStaySearchable() {
         Models.Item dropped = startItem("废弃事项", "2026-12-14", "dropped");
         Models.Item done = startItem("已完成事项", "2026-12-15", "done");
         Models.SearchResult result = validator.search("废弃事项", 12);
-        assertNull(byId(result, dropped.id()));
+        assertEquals("unique_strong", result.verdict());
+        assertEquals(dropped.id(), result.suggestedItemId());
+        Models.Candidate droppedCandidate = byId(result, dropped.id());
+        assertEquals("dropped", droppedCandidate.status());
+        assertEquals("title_exact", droppedCandidate.match().tier());
         Models.SearchResult doneResult = validator.search("已完成事项", 12);
         assertEquals("unique_strong", doneResult.verdict());
         assertEquals(done.id(), doneResult.suggestedItemId());
+    }
+
+    @Test
+    void droppedCandidateRanksAfterActiveOnSameTier() {
+        Models.Item active = startItem("登录接口联调", "2026-12-15");
+        Models.Item dropped = startItem("登录联调二期", "2026-12-16", "dropped");
+        Models.SearchResult result = validator.search("登录", 12);
+        assertEquals("fuzzy_only", result.verdict());
+        assertEquals("title_contains", byId(result, active.id()).match().tier());
+        assertEquals("title_contains", byId(result, dropped.id()).match().tier());
+        List<String> order = result.candidates().stream().map(Models.Candidate::id).toList();
+        assertTrue(order.indexOf(active.id()) < order.indexOf(dropped.id()));
     }
 
     @Test

@@ -262,9 +262,7 @@ public class ProposalValidator {
         Set<String> queryGrams = grams(normalizedQuery);
         int keywordThreshold = Math.min(2, queryGrams.size());
 
-        List<Models.Item> items = ledger.listItems(false).stream()
-                .filter(item -> !item.status().equals("dropped"))
-                .toList();
+        List<Models.Item> items = ledger.listItems(false);
         Map<String, Models.Item> activeById = new LinkedHashMap<>();
         for (Models.Item item : items) {
             activeById.put(item.id(), item);
@@ -308,7 +306,11 @@ public class ProposalValidator {
             } catch (Exception ignored) {
                 // Keep zero age for legacy timestamps.
             }
-            int recency = item.status().equals("in_progress") || item.status().equals("blocked") ? 1 : 0;
+            int recency = switch (item.status()) {
+                case "in_progress", "blocked" -> 2;
+                case "dropped" -> 0;
+                default -> 1;
+            };
             scored.add(new Scored(item, tier, strength, bestName, bestKind, bestOverlap * 4 + recency, ageDays));
         }
 
