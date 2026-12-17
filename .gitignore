@@ -1,0 +1,19 @@
+# 前端
+frontend/node_modules/
+frontend/dist/
+
+# 后端构建产物与本地运行数据
+backend/target/
+backend/data/agent-token
+backend/data/backups/
+backend/data/legacy/
+backend/reports/
+
+# 安装包构建产物
+release/
+
+# 其他
+.env
+.env.local
+.idea/
+*.log

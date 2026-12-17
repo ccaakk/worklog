@@ -1,0 +1,37 @@
+server:
+  address: 127.0.0.1
+  port: ${WORKLOG_PORT:8787}
+
+spring:
+  application:
+    name: worklog-backend
+  datasource:
+    url: jdbc:mysql://${WORKLOG_DB_HOST:127.0.0.1}:${WORKLOG_DB_PORT:3306}/${WORKLOG_DB_NAME:worklog}?createDatabaseIfNotExist=true&useUnicode=true&characterEncoding=UTF-8&useSSL=false&allowPublicKeyRetrieval=true
+    username: ${WORKLOG_DB_USER:root}
+    password: ${WORKLOG_DB_PASSWORD:1234}
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    hikari:
+      pool-name: worklog-pool
+      maximum-pool-size: 4
+      minimum-idle: 1
+      connection-timeout: 5000
+  jackson:
+    property-naming-strategy: SNAKE_CASE
+    default-property-inclusion: always
+
+worklog:
+  data-dir: ${WORKLOG_DATA_DIR:./data}
+  report-dir: ${WORKLOG_REPORT_DIR:./reports}
+  backup-dir: ${WORKLOG_BACKUP_DIR:./data/backups}
+  token-file: ${WORKLOG_TOKEN_FILE:}
+  timezone: ${WORKLOG_TZ:}
+  db-name: ${WORKLOG_DB_NAME:worklog}
+  db-host: ${WORKLOG_DB_HOST:127.0.0.1}
+  db-port: ${WORKLOG_DB_PORT:3306}
+  db-user: ${WORKLOG_DB_USER:root}
+  db-password: ${WORKLOG_DB_PASSWORD:1234}
+  mysqldump-path: ${WORKLOG_MYSQLDUMP:mysqldump}
+
+logging:
+  level:
+    root: INFO
