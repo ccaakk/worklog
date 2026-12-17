@@ -32,7 +32,8 @@ public final class ApiRequests {
             Integer progress,
             String progressBasis,
             String occurredOn,
-            String summary
+            String summary,
+            String detail
     ) {
     }
 }

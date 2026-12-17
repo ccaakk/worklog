@@ -66,7 +66,8 @@ export const api = {
     api.get<{ items: Item[]; categories: string[]; today: string }>(
       `/api/items${includeMerged ? '?include_merged=1' : ''}`,
     ),
-  item: (id: string) => api.get<ItemDetail>(`/api/items/${id}`),
+  item: (id: string, beforeId?: number) =>
+    api.get<ItemDetail>(`/api/items/${id}${beforeId != null ? `?before_id=${beforeId}` : ''}`),
   createItem: (input: Record<string, unknown>) =>
     api.post<{ item: Item }>('/api/items', input),
   patchItem: (id: string, input: Record<string, unknown>) =>
@@ -92,6 +93,7 @@ export const api = {
 export type ManualItemInput = {
   title: string;
   category: string | null;
+  detail?: string | null;
   status: ItemStatus;
   progress: number | null;
   progress_basis?: 'stated' | 'confirmed_estimate' | null;

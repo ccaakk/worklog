@@ -95,6 +95,9 @@ public class ReportService {
         if (patch.containsKey("category")) {
             labels.add("分类 → " + (patch.get("category") instanceof String category ? category : "无"));
         }
+        if (patch.containsKey("detail")) {
+            labels.add(patch.get("detail") == null ? "需求说明已清空" : "需求说明已更新");
+        }
         return labels;
     }
 
@@ -408,15 +411,19 @@ public class ReportService {
         return value.substring(0, end);
     }
 
+    /** Metadata of a finalized report version; preview never needs the stored payload or markdown. */
+    private record ReportMeta(String id, int version, String finalizedAt, String fingerprint, String filePath) {
+    }
+
     public Models.ReportPreviewView preview(Models.ResolvedPeriod period, String preset, String timeZone) {
         Models.ReportPayload preview = computeReport(period, timeZone);
-        Models.ReportRecord latest = latestReport(period.kind(), period.start(), period.end());
-        List<Models.ReportVersionView> versions = listReportsForPeriod(period.kind(), period.start(), period.end())
+        ReportMeta latest = latestReportMeta(period.kind(), period.start(), period.end());
+        List<Models.ReportVersionView> versions = listReportMetasForPeriod(period.kind(), period.start(), period.end())
                 .stream()
-                .map(record -> new Models.ReportVersionView(
-                        record.id(), record.version(), record.finalizedAt(), record.fingerprint(),
-                        record.filePath(), latest != null && record.id().equals(latest.id()),
-                        record.fingerprint().equals(preview.fingerprint())
+                .map(meta -> new Models.ReportVersionView(
+                        meta.id(), meta.version(), meta.finalizedAt(), meta.fingerprint(),
+                        meta.filePath(), latest != null && meta.id().equals(latest.id()),
+                        meta.fingerprint().equals(preview.fingerprint())
                 ))
                 .toList();
         Models.ResolvedPeriodView periodView = new Models.ResolvedPeriodView(
@@ -441,10 +448,24 @@ public class ReportService {
         return rows.isEmpty() ? null : rows.get(0);
     }
 
-    public List<Models.ReportRecord> listReportsForPeriod(String kind, String start, String end) {
+    private ReportMeta latestReportMeta(String kind, String start, String end) {
+        List<ReportMeta> rows = jdbc.query(
+                "SELECT id, version, finalized_at, fingerprint, file_path FROM reports"
+                        + " WHERE kind = ? AND period_start = ? AND period_end = ? ORDER BY version DESC LIMIT 1",
+                (rs, rowNum) -> new ReportMeta(rs.getString("id"), rs.getInt("version"),
+                        rs.getString("finalized_at"), rs.getString("fingerprint"), rs.getString("file_path")),
+                kind, start, end
+        );
+        return rows.isEmpty() ? null : rows.get(0);
+    }
+
+    private List<ReportMeta> listReportMetasForPeriod(String kind, String start, String end) {
         return jdbc.query(
-                "SELECT * FROM reports WHERE kind = ? AND period_start = ? AND period_end = ? ORDER BY version DESC",
-                this::mapReport, kind, start, end
+                "SELECT id, version, finalized_at, fingerprint, file_path FROM reports"
+                        + " WHERE kind = ? AND period_start = ? AND period_end = ? ORDER BY version DESC",
+                (rs, rowNum) -> new ReportMeta(rs.getString("id"), rs.getInt("version"),
+                        rs.getString("finalized_at"), rs.getString("fingerprint"), rs.getString("file_path")),
+                kind, start, end
         );
     }
 

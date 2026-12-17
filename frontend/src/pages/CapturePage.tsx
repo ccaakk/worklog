@@ -31,6 +31,7 @@ interface Draft {
   occurred_on: string;
   title: string;
   category: string;
+  detail: string;
   status: ItemStatus;
   progress: string;
   basis: ProgressBasis | null;
@@ -43,6 +44,7 @@ function draftFrom(change: ProposedChange): Draft {
     occurred_on: change.occurred_on,
     title: change.title ?? '',
     category: change.category ?? '',
+    detail: change.detail ?? '',
     status: change.status ?? 'in_progress',
     progress: change.progress === null ? '' : String(change.progress),
     basis: change.progress === null ? null : (change.progress_basis ?? 'confirmed_estimate'),
@@ -370,6 +372,7 @@ function ProposalResult({ proposal, items }: { proposal: Proposal; items: Item[]
                 <div>
                   <strong>{change.kind === 'create' ? change.title : (target?.title ?? change.title ?? '已有事项')}</strong>
                   {change.summary ? <span>{change.summary}</span> : null}
+                  {change.detail ? <span className="result-detail">需求说明：{change.detail}</span> : null}
                 </div>
                 {change.progress !== null ? (
                   <span className="result-progress">{progressText(change.progress, change.progress_basis)}</span>
@@ -427,6 +430,7 @@ function ProposalEditor({
       item.occurred_on = draft.occurred_on;
       if (change.kind === 'create' || proposed.has('title')) item.title = draft.title;
       if (change.kind === 'create' || proposed.has('category')) item.category = draft.category.trim() || null;
+      if (change.kind === 'create' || proposed.has('detail')) item.detail = draft.detail.trim() || null;
       if (change.kind === 'create' || proposed.has('status')) item.status = draft.status;
       if (change.kind === 'create' || proposed.has('progress')) {
         const trimmed = draft.progress.trim();
@@ -504,6 +508,7 @@ function ProposalEditor({
           );
           const showTitle = isCreate || proposed.has('title');
           const showCategory = isCreate || proposed.has('category');
+          const showDetail = isCreate || proposed.has('detail');
           const showStatus = isCreate || proposed.has('status');
           const showProgress = isCreate || proposed.has('progress');
           const progressKnown = draft.progress.trim() !== '';
@@ -575,6 +580,20 @@ function ProposalEditor({
                       disabled={!draft.accept}
                       placeholder="可不填"
                       maxLength={40}
+                    />
+                  </div>
+                ) : null}
+                {showDetail ? (
+                  <div className="field field-wide">
+                    <label htmlFor={`detail-${change.id}`}>需求说明</label>
+                    <textarea
+                      id={`detail-${change.id}`}
+                      rows={3}
+                      value={draft.detail}
+                      onChange={(event) => update(change.id, { detail: event.target.value })}
+                      disabled={!draft.accept}
+                      placeholder="这个需求要做什么、为什么、做到什么算完成、下一步；建议 200 字以内"
+                      maxLength={2000}
                     />
                   </div>
                 ) : null}

@@ -11,6 +11,7 @@ public final class Models {
             String id,
             String title,
             String category,
+            String detail,
             String status,
             Integer progress,
             String progressBasis,
@@ -62,7 +63,7 @@ public final class Models {
         }
     }
 
-    public record TimelineView(Item item, List<TimelineEvent> events) {
+    public record TimelineView(Item item, List<TimelineEvent> events, long total, boolean hasMore) {
     }
 
     public record ReplayState(
@@ -71,6 +72,7 @@ public final class Models {
             String progressBasis,
             String title,
             String category,
+            String detail,
             String lastDoneEntryDate,
             Long lastDoneEntryEventId,
             List<ItemEvent> events,
@@ -94,11 +96,12 @@ public final class Models {
             String summary,
             String evidence,
             List<String> fields,
-            String decision
+            String decision,
+            String detail
     ) {
         public ProposedChange withId(String newId) {
             return new ProposedChange(newId, kind, targetItemId, occurredOn, title, category, status,
-                    progress, progressBasis, summary, evidence, fields, decision);
+                    progress, progressBasis, summary, evidence, fields, decision, detail);
         }
     }
 
@@ -138,7 +141,8 @@ public final class Models {
             Object progress,
             String progressBasis,
             String summary,
-            String evidence
+            String evidence,
+            String detail
     ) {
     }
 

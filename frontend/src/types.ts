@@ -13,6 +13,7 @@ export interface Item {
   id: string;
   title: string;
   category: string | null;
+  detail: string | null;
   status: ItemStatus;
   progress: number | null;
   progress_basis: ProgressBasis | null;
@@ -33,8 +34,9 @@ export interface ProposedChange {
   progress_basis: ProgressBasis | null;
   summary: string;
   evidence: string;
-  fields: Array<'title' | 'category' | 'status' | 'progress' | 'summary'>;
+  fields: Array<'title' | 'category' | 'detail' | 'status' | 'progress' | 'summary'>;
   decision: 'accepted' | 'ignored' | null;
+  detail: string | null;
 }
 
 export interface Proposal {
@@ -81,6 +83,8 @@ export interface TimelineEvent {
 export interface ItemDetail {
   item: Item;
   events: TimelineEvent[];
+  total: number;
+  has_more: boolean;
 }
 
 export interface MergePreview {

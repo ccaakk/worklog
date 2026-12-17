@@ -22,7 +22,7 @@ class ProposalServiceTest extends IntegrationTestBase {
     private static Models.RawChange createChange(String title, String summary, Integer progress,
                                                  String basis, String evidence) {
         return new Models.RawChange("create", null, "2026-12-16", title, "登录改版",
-                "in_progress", progress, basis, summary, evidence);
+                "in_progress", progress, basis, summary, evidence, null);
     }
 
     private static Models.RawCapture raw(Models.RawChange... changes) {
@@ -65,18 +65,18 @@ class ProposalServiceTest extends IntegrationTestBase {
     @Test
     void rejectsFutureDatesUnknownTargetsAndOutOfRangeProgress() {
         Models.RawChange future = new Models.RawChange("create", null, "2026-12-18", "明天的事", null,
-                "in_progress", null, null, "做", "登录接口联调完了七成");
+                "in_progress", null, null, "做", "登录接口联调完了七成", null);
         DomainException futureError = assertThrows(DomainException.class, () ->
                 validator.validateCapture(raw(future), "今天把登录接口联调完了七成", TODAY));
         assertTrue(futureError.getMessage().contains("未来"));
 
         Models.RawChange unknown = new Models.RawChange("update", "not-a-real-id", "2026-12-16", null, null,
-                "in_progress", 50, "estimate", "更新", "登录接口联调完了七成");
+                "in_progress", 50, "estimate", "更新", "登录接口联调完了七成", null);
         assertThrows(DomainException.class, () ->
                 validator.validateCapture(raw(unknown), "今天把登录接口联调完了七成", TODAY));
 
         Models.RawChange tooMuch = new Models.RawChange("create", null, "2026-12-16", "进度超界", null,
-                "in_progress", 120, "estimate", "做", "登录接口联调完了七成");
+                "in_progress", 120, "estimate", "做", "登录接口联调完了七成", null);
         DomainException rangeError = assertThrows(DomainException.class, () ->
                 validator.validateCapture(raw(tooMuch), "今天把登录接口联调完了七成", TODAY));
         assertTrue(rangeError.getMessage().contains("超出"));
@@ -88,9 +88,9 @@ class ProposalServiceTest extends IntegrationTestBase {
                 "登录接口联调差不多了，顺便把文档写了。", TODAY, null, recorded()
         );
         Models.RawChange first = new Models.RawChange("create", null, "2026-12-16", "登录接口联调", "登录改版",
-                "in_progress", 70, "confirmed_estimate", "接口联调收尾中", "登录接口联调差不多了");
+                "in_progress", 70, "confirmed_estimate", "接口联调收尾中", "登录接口联调差不多了", null);
         Models.RawChange second = new Models.RawChange("create", null, "2026-12-16", "写接口文档", null,
-                "in_progress", null, null, "写文档", "顺便把文档写了");
+                "in_progress", null, null, "写文档", "顺便把文档写了", null);
         Models.ProposalView completed = proposals.submitProposal(
                 note.id(), raw(first, second), TODAY, "claude-code", recorded()
         );
@@ -198,7 +198,7 @@ class ProposalServiceTest extends IntegrationTestBase {
         Models.Item item = startItem("登录接口联调", "2026-12-15", "in_progress", 30);
         Models.NoteView note = proposals.createNote("登录接口联调推进到六成", TODAY, null, recorded());
         Models.RawChange update = new Models.RawChange("update", item.id(), "2026-12-16", null, null,
-                null, 60, "stated", "推进到六成", "登录接口联调推进到六成");
+                null, 60, "stated", "推进到六成", "登录接口联调推进到六成", null);
         Models.ProposalView proposal = proposals.submitProposal(
                 note.id(), raw(update), TODAY, "claude-code", recorded()
         );
@@ -224,7 +224,7 @@ class ProposalServiceTest extends IntegrationTestBase {
         Models.Item item = startItem("登录接口联调", "2026-12-15");
         // Only status and summary are proposed; a title supplied at confirmation must not sneak in.
         Models.RawChange done = new Models.RawChange("update", item.id(), "2026-12-16", null, null,
-                "in_progress", null, null, "继续推进", "登录接口联调");
+                "in_progress", null, null, "继续推进", "登录接口联调", null);
         Models.NoteView note = proposals.createNote("登录接口联调继续推进", TODAY, null, recorded());
         Models.ProposalView proposal = proposals.submitProposal(
                 note.id(), raw(done), TODAY, "claude-code", recorded()

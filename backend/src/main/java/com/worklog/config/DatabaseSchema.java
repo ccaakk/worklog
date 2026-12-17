@@ -63,6 +63,7 @@ public class DatabaseSchema {
               id VARCHAR(64) PRIMARY KEY,
               title VARCHAR(500) NOT NULL,
               category VARCHAR(200) NULL,
+              detail TEXT NULL,
               status VARCHAR(24) NOT NULL,
               progress INT NULL,
               progress_basis VARCHAR(32) NULL,
@@ -142,7 +143,8 @@ public class DatabaseSchema {
             "CREATE INDEX IF NOT EXISTS idx_events_item_date ON item_events (item_id, occurred_on, recorded_at, id)",
             "CREATE INDEX IF NOT EXISTS idx_events_date ON item_events (occurred_on)",
             "CREATE INDEX IF NOT EXISTS idx_aliases_item ON item_aliases (item_id)",
-            "CREATE INDEX IF NOT EXISTS idx_names_norm ON item_names (normalized_name)"
+            "CREATE INDEX IF NOT EXISTS idx_names_norm ON item_names (normalized_name)",
+            "CREATE INDEX IF NOT EXISTS idx_proposals_status ON proposals (status)"
     );
 
     @PostConstruct
@@ -163,6 +165,7 @@ public class DatabaseSchema {
         }
         // Additive upgrades for databases created by an older backend.
         ensureColumn("notes", "client_request_id", "VARCHAR(200) NULL");
+        ensureColumn("items", "detail", "TEXT NULL");
         ensureColumn("proposals", "proposed_by", "VARCHAR(32) NOT NULL DEFAULT 'embedded'");
         ensureColumn("proposals", "confirmed_via", "VARCHAR(32) NULL");
         ensureUniqueIndex("notes", "idx_notes_request", "client_request_id");

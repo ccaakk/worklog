@@ -66,8 +66,10 @@ public class AgentController {
     }
 
     @GetMapping("/items/{id}")
-    public Models.TimelineView getItem(@PathVariable String id) {
-        return ledger.getTimeline(id);
+    public Models.TimelineView getItem(@PathVariable String id,
+                                       @RequestParam(name = "limit", required = false) String limit,
+                                       @RequestParam(name = "before_id", required = false) String beforeId) {
+        return ledger.getTimelinePage(id, WebController.parseOptionalInt(limit), WebController.parseOptionalLong(beforeId));
     }
 
     @PostMapping("/notes/{noteId}/proposals")

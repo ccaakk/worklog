@@ -231,7 +231,8 @@ const help = `worklog CLI（只访问本机代理接口）
   note <note-id>
   save-note --stdin <<'JSON'  JSON: {"text":"原话","client_request_id":"可选"}
   search --stdin <<'JSON'     JSON: {"q":"关键词","limit":12}
-  timeline <item-id>
+  timeline <item-id> [--limit 100] [--before <event-id>]
+  brief <item-id> [--limit 50]（需求提示卡：事项+说明+最近事件+来源原话）
   submit-proposal <note-id> --stdin <<'JSON'  JSON: {"summary":"...","changes":[...]}
   proposal <proposal-id>
   confirm <proposal-id> --all
@@ -348,8 +349,61 @@ async function main() {
     }
     case 'timeline': {
       const id = positional[1];
-      if (!id) throw new CliError('用法：timeline <item-id>', 2);
-      process.stdout.write(JSON.stringify(await request('GET', `/api/agent/items/${enc(id)}`)) + '\n');
+      if (!id) throw new CliError('用法：timeline <item-id> [--limit n] [--before <event-id>]', 2);
+      const params = new URLSearchParams();
+      if (flags.limit) params.set('limit', String(flags.limit));
+      if (flags.before) params.set('before_id', String(flags.before));
+      const query = params.toString();
+      process.stdout.write(
+        JSON.stringify(await request('GET', `/api/agent/items/${enc(id)}${query ? `?${query}` : ''}`)) + '\n',
+      );
+      return;
+    }
+    case 'brief': {
+      const id = positional[1];
+      if (!id) throw new CliError('用法：brief <item-id> [--limit 50]', 2);
+      const requested = flags.limit ? Number(flags.limit) : 50;
+      const pageSize = Number.isFinite(requested) && requested >= 1 ? Math.min(Math.floor(requested), 200) : 50;
+      const timeline = await request('GET', `/api/agent/items/${enc(id)}?limit=${pageSize}`);
+      const events = Array.isArray(timeline.events) ? timeline.events : [];
+      const noteIds = [];
+      const seen = new Set();
+      const addNote = (noteId) => {
+        if (typeof noteId === 'string' && noteId && !seen.has(noteId) && noteIds.length < 6) {
+          seen.add(noteId);
+          noteIds.push(noteId);
+        }
+      };
+      const createEvent = events.find((event) => event.kind === 'create');
+      if (createEvent) addNote(createEvent.note_id);
+      for (const event of events) addNote(event.note_id);
+      const sourceNotes = [];
+      for (const noteId of noteIds) {
+        try {
+          const data = await request('GET', `/api/agent/notes/${enc(noteId)}`);
+          const note = data && data.note;
+          if (!note) continue;
+          const raw = typeof note.raw_text === 'string' ? note.raw_text : '';
+          const cut = raw.length > 2000;
+          sourceNotes.push({
+            id: note.id ?? noteId,
+            captured_on: note.captured_on ?? null,
+            raw_text: cut ? raw.slice(0, 2000) : raw,
+            raw_text_truncated: cut,
+          });
+        } catch {
+          // A missing note must not break the brief.
+        }
+      }
+      process.stdout.write(
+        JSON.stringify({
+          item: timeline.item,
+          events,
+          total: timeline.total,
+          has_more: timeline.has_more,
+          source_notes: sourceNotes,
+        }) + '\n',
+      );
       return;
     }
     case 'submit-proposal': {

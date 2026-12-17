@@ -39,6 +39,7 @@ public class LedgerService {
     public static class CreateItemInput {
         public String title;
         public String category;
+        public String detail;
         public String status;
         public Integer progress;
         public String progressBasis;
@@ -54,11 +55,13 @@ public class LedgerService {
     public static class UpdateItemInput {
         public boolean hasTitle;
         public boolean hasCategory;
+        public boolean hasDetail;
         public boolean hasStatus;
         public boolean hasProgress;
         public boolean hasProgressBasis;
         public String title;
         public String category;
+        public String detail;
         public String status;
         public Integer progress;
         public String progressBasis;
@@ -79,6 +82,12 @@ public class LedgerService {
         public UpdateItemInput category(String value) {
             hasCategory = true;
             category = value;
+            return this;
+        }
+
+        public UpdateItemInput detail(String value) {
+            hasDetail = true;
+            detail = value;
             return this;
         }
 
@@ -158,6 +167,7 @@ public class LedgerService {
         String progressBasis = null;
         String title = null;
         String category = null;
+        String detail = null;
         String lastDoneEntryDate = null;
         Long lastDoneEntryEventId = null;
         String anyTitle = null;
@@ -172,6 +182,9 @@ public class LedgerService {
             }
             if (patch.containsKey("category") && event.itemId().equals(canonicalId)) {
                 category = patch.get("category") instanceof String value ? value : null;
+            }
+            if (patch.containsKey("detail") && event.itemId().equals(canonicalId)) {
+                detail = patch.get("detail") instanceof String value ? value : null;
             }
             if (patch.containsKey("status") && patch.get("status") instanceof String next) {
                 if (next.equals("done") && !status.equals("done")) {
@@ -199,7 +212,7 @@ public class LedgerService {
             }
         }
         return new Models.ReplayState(status, progress, progressBasis, title != null ? title : anyTitle,
-                category, lastDoneEntryDate, lastDoneEntryEventId, events, canonicalId);
+                category, detail, lastDoneEntryDate, lastDoneEntryEventId, events, canonicalId);
     }
 
     public Models.ReplayState stateAt(String itemId, String beforeDateExclusive) {
@@ -222,9 +235,9 @@ public class LedgerService {
                 ? current.createdAt()
                 : replayed.events().get(replayed.events().size() - 1).recordedAt();
         jdbc.update(
-                "UPDATE items SET title = ?, category = ?, status = ?, progress = ?, progress_basis = ?, updated_at = ? WHERE id = ?",
+                "UPDATE items SET title = ?, category = ?, detail = ?, status = ?, progress = ?, progress_basis = ?, updated_at = ? WHERE id = ?",
                 replayed.title() != null ? replayed.title() : current.title(),
-                replayed.category(), replayed.status(), replayed.progress(), replayed.progressBasis(),
+                replayed.category(), replayed.detail(), replayed.status(), replayed.progress(), replayed.progressBasis(),
                 updatedAt, canonical
         );
         Models.Item updated = findItemRow(canonical);
@@ -280,12 +293,14 @@ public class LedgerService {
             throw new DomainException("进度依据无法识别");
         }
         String category = input.category == null || input.category.trim().isEmpty() ? null : input.category.trim();
+        String detail = input.detail == null || input.detail.trim().isEmpty() ? null : input.detail.trim();
         String id = UUID.randomUUID().toString();
         String at = recordedAt != null ? recordedAt : time.nowIso();
 
         Map<String, Object> patch = new LinkedHashMap<>();
         patch.put("title", title);
         patch.put("category", category);
+        patch.put("detail", detail);
         patch.put("status", status);
         patch.put("progress", progress);
         patch.put("progress_basis", basis);
@@ -294,8 +309,8 @@ public class LedgerService {
                 ? input.activity
                 : (!status.equals("planned") || progress != null);
         jdbc.update(
-                "INSERT INTO items (id, title, category, status, progress, progress_basis, created_at, updated_at, merged_into) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)",
-                id, title, category, status, progress, basis, at, at
+                "INSERT INTO items (id, title, category, detail, status, progress, progress_basis, created_at, updated_at, merged_into) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)",
+                id, title, category, detail, status, progress, basis, at, at
         );
         registerItemName(id, title, "create", at);
         jdbc.update(
@@ -319,6 +334,7 @@ public class LedgerService {
         Map<String, Object> before = new LinkedHashMap<>();
         before.put("title", current.title());
         before.put("category", current.category());
+        before.put("detail", current.detail());
         before.put("status", current.status());
         before.put("progress", current.progress());
         before.put("progress_basis", current.progressBasis());
@@ -337,6 +353,12 @@ public class LedgerService {
             String category = input.category == null || input.category.trim().isEmpty() ? null : input.category.trim();
             if (!Objects.equals(category, current.category())) {
                 patch.put("category", category);
+            }
+        }
+        if (input.hasDetail) {
+            String detail = input.detail == null || input.detail.trim().isEmpty() ? null : input.detail.trim();
+            if (!Objects.equals(detail, current.detail())) {
+                patch.put("detail", detail);
             }
         }
         if (input.hasProgress) {
@@ -447,6 +469,16 @@ public class LedgerService {
         );
     }
 
+    /** Only legacy databases (items present, names table empty) need the full backfill scan at startup. */
+    public boolean needsItemNameBackfill() {
+        Integer names = jdbc.queryForObject("SELECT COUNT(*) FROM item_names", Integer.class);
+        if (names != null && names > 0) {
+            return false;
+        }
+        Integer items = jdbc.queryForObject("SELECT COUNT(*) FROM items", Integer.class);
+        return items != null && items > 0;
+    }
+
     public List<ItemNameRow> listItemNames() {
         return jdbc.query(
                 "SELECT item_id, name, normalized_name FROM item_names ORDER BY id",
@@ -479,8 +511,54 @@ public class LedgerService {
     }
 
     public Models.TimelineView getTimeline(String itemId) {
+        return getTimelinePage(itemId, null, null);
+    }
+
+    /** Newest-first page of the item's timeline; {@code beforeId} is the last event id of the previous page. */
+    public Models.TimelineView getTimelinePage(String itemId, Integer limit, Long beforeId) {
         Models.Item item = resolveItem(itemId);
-        List<Models.TimelineEvent> events = getGroupEvents(item.id()).stream()
+        int pageSize = limit == null ? 100 : Math.max(1, Math.min(limit, 200));
+        List<String> ids = groupIds(item.id());
+        String placeholders = String.join(",", ids.stream().map(x -> "?").toList());
+        Long totalRow = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM item_events WHERE item_id IN (" + placeholders + ")",
+                Long.class, ids.toArray()
+        );
+        long total = totalRow == null ? 0L : totalRow;
+
+        List<Object> args = new ArrayList<>(ids);
+        String cursorClause = "";
+        if (beforeId != null) {
+            List<Models.ItemEvent> cursorRows = jdbc.query("SELECT * FROM item_events WHERE id = ?", this::mapEvent, beforeId);
+            if (!cursorRows.isEmpty() && ids.contains(cursorRows.get(0).itemId())) {
+                Models.ItemEvent cursor = cursorRows.get(0);
+                cursorClause = " AND (occurred_on < ? OR (occurred_on = ? AND (recorded_at < ? OR (recorded_at = ? AND id < ?))))";
+                args.add(cursor.occurredOn());
+                args.add(cursor.occurredOn());
+                args.add(cursor.recordedAt());
+                args.add(cursor.recordedAt());
+                args.add(cursor.id());
+            }
+        }
+        args.add(pageSize + 1);
+        List<Models.ItemEvent> rows = jdbc.query(
+                "SELECT * FROM item_events WHERE item_id IN (" + placeholders + ")" + cursorClause
+                        + " ORDER BY occurred_on DESC, recorded_at DESC, id DESC LIMIT ?",
+                this::mapEvent, args.toArray()
+        );
+        boolean hasMore = rows.size() > pageSize;
+        if (hasMore) {
+            rows = new ArrayList<>(rows.subList(0, pageSize));
+        }
+        List<Models.TimelineEvent> events = rows.stream()
+                .map(event -> Models.TimelineEvent.from(event, !event.itemId().equals(item.id())))
+                .toList();
+        return new Models.TimelineView(item, events, total, hasMore);
+    }
+
+    public List<Models.TimelineEvent> getTimelineEvents(String itemId) {
+        Models.Item item = resolveItem(itemId);
+        return getGroupEvents(item.id()).stream()
                 .map(event -> Models.TimelineEvent.from(event, !event.itemId().equals(item.id())))
                 .sorted((a, b) -> {
                     if (!a.occurredOn().equals(b.occurredOn())) {
@@ -492,11 +570,6 @@ public class LedgerService {
                     return Long.compare(b.id(), a.id());
                 })
                 .toList();
-        return new Models.TimelineView(item, events);
-    }
-
-    public List<Models.TimelineEvent> getTimelineEvents(String itemId) {
-        return getTimeline(itemId).events();
     }
 
     public Models.MergePreview getMergePreview(String sourceId, String targetId) {
@@ -581,6 +654,7 @@ public class LedgerService {
                 rs.getString("id"),
                 rs.getString("title"),
                 rs.getString("category"),
+                rs.getString("detail"),
                 rs.getString("status"),
                 progressValue,
                 rs.getString("progress_basis"),

@@ -5,7 +5,7 @@ import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.stereotype.Component;
 
-/** Rebuilds missing item names on every start; safe to rerun after restoring an old backup. */
+/** Rebuilds missing item names for legacy databases (items present but names table empty). */
 @Component
 public class ItemNameBackfill implements ApplicationRunner {
     private final LedgerService ledger;
@@ -16,6 +16,8 @@ public class ItemNameBackfill implements ApplicationRunner {
 
     @Override
     public void run(ApplicationArguments args) {
-        ledger.backfillItemNames();
+        if (ledger.needsItemNameBackfill()) {
+            ledger.backfillItemNames();
+        }
     }
 }

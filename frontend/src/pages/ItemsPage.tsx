@@ -32,6 +32,8 @@ import type {
 
 type StatusFilter = 'all' | ItemStatus;
 
+const LIST_PAGE_SIZE = 100;
+
 export function ItemsPage() {
   const [items, setItems] = useState<Item[]>([]);
   const [categories, setCategories] = useState<string[]>([]);
@@ -43,6 +45,7 @@ export function ItemsPage() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [detail, setDetail] = useState<ItemDetail | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
+  const [visibleCount, setVisibleCount] = useState(LIST_PAGE_SIZE);
   const [newOpen, setNewOpen] = useState(false);
   const notify = useToast();
 
@@ -77,6 +80,10 @@ export function ItemsPage() {
       return true;
     });
   }, [items, filter, category, search]);
+
+  useEffect(() => {
+    setVisibleCount(LIST_PAGE_SIZE);
+  }, [filter, category, search]);
 
   useEffect(() => {
     if (filtered.length === 0) {
@@ -219,26 +226,37 @@ export function ItemsPage() {
                 </button>
               </div>
             ) : (
-              filtered.map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  className={cx('item-row', selectedId === item.id && 'is-selected')}
-                  onClick={() => setSelectedId(item.id)}
-                >
-                  <div className="item-row-top">
-                    <StatusPill status={item.status} small />
-                    {item.category ? <span className="item-category">{item.category}</span> : null}
-                  </div>
-                  <h3>{item.title}</h3>
-                  <ProgressDisplay
-                    progress={item.progress}
-                    basis={item.progress_basis}
-                    status={item.status}
-                    compact
-                  />
-                </button>
-              ))
+              <>
+                {filtered.slice(0, visibleCount).map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    className={cx('item-row', selectedId === item.id && 'is-selected')}
+                    onClick={() => setSelectedId(item.id)}
+                  >
+                    <div className="item-row-top">
+                      <StatusPill status={item.status} small />
+                      {item.category ? <span className="item-category">{item.category}</span> : null}
+                    </div>
+                    <h3>{item.title}</h3>
+                    <ProgressDisplay
+                      progress={item.progress}
+                      basis={item.progress_basis}
+                      status={item.status}
+                      compact
+                    />
+                  </button>
+                ))}
+                {filtered.length > visibleCount ? (
+                  <button
+                    className="btn btn-ghost btn-sm"
+                    type="button"
+                    onClick={() => setVisibleCount((count) => count + LIST_PAGE_SIZE)}
+                  >
+                    显示更多（剩余 {filtered.length - visibleCount} 条）
+                  </button>
+                ) : null}
+              </>
             )}
           </section>
 
@@ -255,6 +273,7 @@ export function ItemsPage() {
                 categories={categories}
                 today={today}
                 onUpdated={onUpdated}
+                onDetailChange={(next) => setDetail(next)}
                 onMerged={async (targetId) => {
                   await loadList(targetId);
                 }}
@@ -293,6 +312,7 @@ function ItemDetailPanel({
   categories,
   today,
   onUpdated,
+  onDetailChange,
   onMerged,
 }: {
   detail: ItemDetail;
@@ -300,12 +320,14 @@ function ItemDetailPanel({
   categories: string[];
   today: string;
   onUpdated: (next: ItemDetail) => Promise<void>;
+  onDetailChange: (next: ItemDetail) => void;
   onMerged: (targetId: string) => Promise<void>;
 }) {
   const item = detail.item;
   const notify = useToast();
   const [title, setTitle] = useState(item.title);
   const [category, setCategory] = useState(item.category ?? '');
+  const [detailText, setDetailText] = useState(item.detail ?? '');
   const [status, setStatus] = useState<ItemStatus>(item.status);
   const [progress, setProgress] = useState(item.progress === null ? '' : String(item.progress));
   const [basis, setBasis] = useState<ProgressBasis | null>(item.progress_basis);
@@ -315,17 +337,39 @@ function ItemDetailPanel({
   const [formError, setFormError] = useState<string | null>(null);
   const [reopenOpen, setReopenOpen] = useState(false);
   const [mergeOpen, setMergeOpen] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+
+  const loadEarlier = async () => {
+    if (detail.events.length === 0 || loadingMore) return;
+    const oldest = detail.events[detail.events.length - 1]!;
+    setLoadingMore(true);
+    try {
+      const more = await api.item(detail.item.id, oldest.id);
+      const seen = new Set(detail.events.map((event) => event.id));
+      onDetailChange({
+        ...detail,
+        events: [...detail.events, ...more.events.filter((event) => !seen.has(event.id))],
+        total: more.total,
+        has_more: more.has_more,
+      });
+    } catch (error) {
+      notify(errorMessage(error), 'error');
+    } finally {
+      setLoadingMore(false);
+    }
+  };
 
   useEffect(() => {
     setTitle(item.title);
     setCategory(item.category ?? '');
+    setDetailText(item.detail ?? '');
     setStatus(item.status);
     setProgress(item.progress === null ? '' : String(item.progress));
     setBasis(item.progress_basis);
     setOccurredOn(today);
     setSummary('');
     setFormError(null);
-  }, [item.id, item.updated_at, item.title, item.category, item.status, item.progress, item.progress_basis, today]);
+  }, [item.id, item.updated_at, item.title, item.category, item.detail, item.status, item.progress, item.progress_basis, today]);
 
   const save = async () => {
     const cleanTitle = title.trim();
@@ -337,6 +381,8 @@ function ItemDetailPanel({
     if (cleanTitle !== item.title) input.title = cleanTitle;
     const cleanCategory = category.trim() || null;
     if (cleanCategory !== item.category) input.category = cleanCategory;
+    const cleanDetail = detailText.trim() || null;
+    if (cleanDetail !== (item.detail ?? null)) input.detail = cleanDetail;
     if (status !== item.status) input.status = status;
 
     const progressTrim = progress.trim();
@@ -415,6 +461,13 @@ function ItemDetailPanel({
           </button>
         </div>
       </header>
+
+      {item.detail ? (
+        <section className="item-detail">
+          <h3>需求说明</h3>
+          <p>{item.detail}</p>
+        </section>
+      ) : null}
 
       <details className="edit-panel" open>
         <summary>
@@ -497,6 +550,17 @@ function ItemDetailPanel({
               <span className="field-hint">补记到过去，会回到对应那周 / 那月的报告</span>
             </div>
             <div className="field field-wide">
+              <label htmlFor="edit-detail">需求说明</label>
+              <textarea
+                id="edit-detail"
+                rows={3}
+                value={detailText}
+                onChange={(e) => setDetailText(e.target.value)}
+                placeholder="这个需求要做什么、为什么、做到什么算完成、下一步。越精简越好，建议 200 字以内。"
+                maxLength={2000}
+              />
+            </div>
+            <div className="field field-wide">
               <label htmlFor="edit-summary">这条进展发生了什么</label>
               <textarea
                 id="edit-summary"
@@ -511,7 +575,7 @@ function ItemDetailPanel({
           {formError ? <p className="form-error">{formError}</p> : null}
           <div className="edit-actions">
             <span className="field-hint">
-              只有状态、进度变化或写了进展，才算这一天有推进；单纯改名、改分类不算。
+              只有状态、进度变化或写了进展，才算这一天有推进；单纯改名、改分类、改需求说明不算。
             </span>
             <button className="btn btn-primary" type="button" onClick={() => void save()} disabled={saving}>
               {saving ? <Spinner label="写入中" /> : '记入时间线'}
@@ -523,13 +587,25 @@ function ItemDetailPanel({
       <section className="timeline-section">
         <div className="timeline-head">
           <h3>时间线</h3>
-          <span>{detail.events.length} 条记录 · 最新的在上面</span>
+          <span>{detail.total} 条记录 · 最新的在上面</span>
         </div>
         <ol className="timeline">
           {detail.events.map((event) => (
             <TimelineRow key={event.id} event={event} />
           ))}
         </ol>
+        {detail.has_more ? (
+          <button
+            className="btn btn-ghost btn-sm"
+            type="button"
+            onClick={() => void loadEarlier()}
+            disabled={loadingMore}
+          >
+            {loadingMore
+              ? '正在加载...'
+              : `加载更早（剩余 ${Math.max(detail.total - detail.events.length, 0)} 条）`}
+          </button>
+        ) : null}
       </section>
 
       <Modal
@@ -770,6 +846,7 @@ function NewItemModal({
 }) {
   const [title, setTitle] = useState('');
   const [category, setCategory] = useState('');
+  const [detailText, setDetailText] = useState('');
   const [status, setStatus] = useState<ItemStatus>('in_progress');
   const [progress, setProgress] = useState('');
   const [basis, setBasis] = useState<ProgressBasis>('stated');
@@ -782,6 +859,7 @@ function NewItemModal({
     if (!open) return;
     setTitle('');
     setCategory('');
+    setDetailText('');
     setStatus('in_progress');
     setProgress('');
     setBasis('stated');
@@ -809,6 +887,7 @@ function NewItemModal({
       const { item } = await api.createItem({
         title: title.trim(),
         category: category.trim() || null,
+        detail: detailText.trim() || null,
         status,
         progress: progressValue,
         progress_basis: progressValue === null ? null : basis,
@@ -903,6 +982,17 @@ function NewItemModal({
         <div className="field">
           <label htmlFor="new-date">从哪天开始 / 事情发生在</label>
           <input id="new-date" type="date" value={occurredOn} max={today} onChange={(e) => setOccurredOn(e.target.value)} />
+        </div>
+        <div className="field field-wide">
+          <label htmlFor="new-detail">需求说明</label>
+          <textarea
+            id="new-detail"
+            rows={3}
+            value={detailText}
+            onChange={(e) => setDetailText(e.target.value)}
+            placeholder="可不填。要做什么、为什么、做到什么算完成、下一步；越精简越好，建议 200 字以内。"
+            maxLength={2000}
+          />
         </div>
         <div className="field field-wide">
           <label htmlFor="new-summary">备注</label>

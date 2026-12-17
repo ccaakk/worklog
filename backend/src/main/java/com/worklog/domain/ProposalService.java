@@ -315,10 +315,17 @@ public class ProposalService {
                 String category = has(selection, "category")
                         ? stringOrNull(selection.get("category"))
                         : change.category();
+                String detail = has(selection, "detail")
+                        ? stringOrNull(selection.get("detail"))
+                        : change.detail();
+                if (detail != null && detail.trim().length() > 2000) {
+                    throw new DomainException("需求说明不能超过 2000 字");
+                }
 
                 LedgerService.CreateItemInput input = new LedgerService.CreateItemInput();
                 input.title = title;
                 input.category = category == null || category.trim().isEmpty() ? null : category.trim();
+                input.detail = detail == null || detail.trim().isEmpty() ? null : detail.trim();
                 input.status = status;
                 input.progress = progress;
                 input.progressBasis = basis;
@@ -356,6 +363,14 @@ public class ProposalService {
                 if (proposedFields.contains("category")) {
                     patch.category(has(selection, "category")
                             ? stringOrNull(selection.get("category")) : change.category());
+                }
+                if (proposedFields.contains("detail")) {
+                    String detail = has(selection, "detail")
+                            ? stringOrNull(selection.get("detail")) : change.detail();
+                    if (detail != null && detail.trim().length() > 2000) {
+                        throw new DomainException("需求说明不能超过 2000 字");
+                    }
+                    patch.detail(detail == null || detail.trim().isEmpty() ? null : detail.trim());
                 }
                 if (proposedFields.contains("status")) {
                     String status = has(selection, "status")
@@ -463,7 +478,7 @@ public class ProposalService {
                     change.id(), parsed.kind(), parsed.targetItemId(), parsed.occurredOn(), parsed.title(),
                     parsed.category(), parsed.status(), parsed.progress(), parsed.progressBasis(),
                     parsed.summary(), parsed.evidence(), parsed.fields() == null ? List.of() : parsed.fields(),
-                    change.decision()
+                    change.decision(), parsed.detail()
             ));
         }
         return new Models.ProposalView(row.id(), row.noteId(), row.attempt(), row.status(), row.summary(),

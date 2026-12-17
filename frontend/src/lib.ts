@@ -106,6 +106,9 @@ export function eventChangeLabels(event: TimelineEvent): string[] {
   if ('category' in patch) {
     labels.push(`分类 → ${typeof patch.category === 'string' ? patch.category : '无'}`);
   }
+  if ('detail' in patch) {
+    labels.push(patch.detail === null ? '需求说明已清空' : '需求说明已更新');
+  }
   return labels;
 }
 

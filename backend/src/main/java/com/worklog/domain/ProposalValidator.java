@@ -181,6 +181,7 @@ public class ProposalValidator {
 
             String title = text(item.title(), 120);
             String category = text(item.category(), 40);
+            String detail = text(item.detail(), 2000);
             String summary = text(item.summary(), 300);
             if (summary == null) {
                 summary = "";
@@ -195,6 +196,9 @@ public class ProposalValidator {
                 if (category != null) {
                     fields.add("category");
                 }
+                if (detail != null) {
+                    fields.add("detail");
+                }
                 if (status != null && !status.equals("planned")) {
                     fields.add("status");
                 }
@@ -205,13 +209,16 @@ public class ProposalValidator {
                     fields.add("summary");
                 }
                 changes.add(new Models.ProposedChange(null, kind, null, occurredOn, title, category,
-                        status != null ? status : "in_progress", progress, basis, summary, evidence, fields, null));
+                        status != null ? status : "in_progress", progress, basis, summary, evidence, fields, null, detail));
             } else {
                 if (title != null) {
                     fields.add("title");
                 }
                 if (category != null) {
                     fields.add("category");
+                }
+                if (detail != null) {
+                    fields.add("detail");
                 }
                 if (status != null) {
                     fields.add("status");
@@ -226,7 +233,7 @@ public class ProposalValidator {
                     continue;
                 }
                 changes.add(new Models.ProposedChange(null, kind, targetId, occurredOn, title, category,
-                        status, progress, basis, summary, evidence, fields, null));
+                        status, progress, basis, summary, evidence, fields, null, detail));
             }
         }
         String summary = text(raw == null ? null : raw.summary(), 300);

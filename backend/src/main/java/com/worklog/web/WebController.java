@@ -7,6 +7,7 @@ import com.worklog.domain.Models;
 import com.worklog.domain.ProposalService;
 import com.worklog.domain.ReportService;
 import com.worklog.domain.TimeService;
+import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -20,7 +21,10 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.io.IOException;
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -107,6 +111,13 @@ public class WebController {
         if (category != null && category.length() > 40) {
             throw new DomainException("分类不能超过 40 字");
         }
+        String detail = body.detail() == null ? null : body.detail().trim();
+        if (detail != null && detail.isEmpty()) {
+            detail = null;
+        }
+        if (detail != null && detail.length() > 2000) {
+            throw new DomainException("需求说明不能超过 2000 字");
+        }
         String status = body.status() == null ? "in_progress" : body.status();
         if (!LedgerService.STATUSES.contains(status)) {
             throw new DomainException("事项状态无法识别");
@@ -126,6 +137,7 @@ public class WebController {
         LedgerService.CreateItemInput input = new LedgerService.CreateItemInput();
         input.title = title;
         input.category = category;
+        input.detail = detail;
         input.status = status;
         input.progress = progress;
         input.progressBasis = basis;
@@ -137,8 +149,10 @@ public class WebController {
     }
 
     @GetMapping("/items/{id}")
-    public Models.TimelineView getItem(@PathVariable String id) {
-        return ledger.getTimeline(id);
+    public Models.TimelineView getItem(@PathVariable String id,
+                                       @RequestParam(name = "limit", required = false) String limit,
+                                       @RequestParam(name = "before_id", required = false) String beforeId) {
+        return ledger.getTimelinePage(id, parseOptionalInt(limit), parseOptionalLong(beforeId));
     }
 
     @PatchMapping("/items/{id}")
@@ -170,6 +184,13 @@ public class WebController {
                 throw new DomainException("分类不能超过 40 字");
             }
             input.category(category);
+        }
+        if (body.containsKey("detail")) {
+            String detail = body.get("detail") == null ? null : stringValue(body.get("detail"));
+            if (detail != null && detail.trim().length() > 2000) {
+                throw new DomainException("需求说明不能超过 2000 字");
+            }
+            input.detail(detail);
         }
         if (body.containsKey("status")) {
             String status = body.get("status") == null ? null : stringValue(body.get("status"));
@@ -281,22 +302,28 @@ public class WebController {
     }
 
     @GetMapping("/backup/database")
-    public ResponseEntity<byte[]> backupDatabase() {
-        BackupService.BackupFile file = backups.dumpDatabase();
-        return download(file, "application/vnd.sqlite3");
+    public void backupDatabase(HttpServletResponse response) throws IOException {
+        BackupService.Snapshot snapshot = backups.dumpDatabase();
+        try {
+            response.setContentType("application/vnd.sqlite3");
+            response.setHeader(HttpHeaders.CONTENT_DISPOSITION,
+                    "attachment; filename=\"" + snapshot.filename().replace("\"", "") + "\"");
+            response.setContentLengthLong(snapshot.size());
+            try (InputStream in = Files.newInputStream(snapshot.path())) {
+                in.transferTo(response.getOutputStream());
+            }
+        } finally {
+            BackupService.deleteQuietly(snapshot.path());
+        }
     }
 
     @GetMapping("/backup/json")
-    public ResponseEntity<byte[]> backupJson() {
-        BackupService.BackupFile file = backups.exportJson();
-        return download(file, "application/json;charset=UTF-8");
-    }
-
-    private static ResponseEntity<byte[]> download(BackupService.BackupFile file, String contentType) {
-        return ResponseEntity.ok()
-                .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"" + file.filename().replace("\"", "") + "\"")
-                .contentType(MediaType.parseMediaType(contentType))
-                .body(file.data());
+    public void backupJson(HttpServletResponse response) throws IOException {
+        response.setContentType("application/json;charset=UTF-8");
+        response.setHeader(HttpHeaders.CONTENT_DISPOSITION,
+                "attachment; filename=\"" + backups.jsonFilename().replace("\"", "") + "\"");
+        backups.writeJson(response.getOutputStream());
+        response.getOutputStream().flush();
     }
 
     Models.ResolvedPeriod resolvePeriod(String preset, String start, String end) {
@@ -314,6 +341,28 @@ public class WebController {
             return Integer.parseInt(raw.trim());
         } catch (NumberFormatException ex) {
             return fallback;
+        }
+    }
+
+    static Integer parseOptionalInt(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        try {
+            return Integer.parseInt(raw.trim());
+        } catch (NumberFormatException ex) {
+            return null;
+        }
+    }
+
+    static Long parseOptionalLong(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        try {
+            return Long.parseLong(raw.trim());
+        } catch (NumberFormatException ex) {
+            return null;
         }
     }
 

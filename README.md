@@ -217,7 +217,7 @@ cd backend
 JAVA_HOME=/c/Users/admin/.jdks/ms-21.0.12.1 ./mvnw test
 ```
 
-测试使用独立的 SQLite 文件 `backend/target/test-data/worklog.db`（`backend/src/test/resources/application.yml`），不需要安装任何数据库；每个用例前清空表，不会动 `backend/data/worklog.db` 里的数据。共 51 个用例，覆盖：账本重放、合并、建议校验/部分确认/幂等、事项名称规范化/历史名称与指认 `verdict`、查询流程、报告的周期边界/完成定义/排除项/平均口径/合并去重/定稿与修订/指纹冲突、token 鉴权、status 的 `app` 标记、Host 头过滤、代理无直接事项写入口、网页/CC 确认渠道、备份导出。
+测试使用独立的 SQLite 文件 `backend/target/test-data/worklog.db`（`backend/src/test/resources/application.yml`），不需要安装任何数据库；每个用例前清空表，不会动 `backend/data/worklog.db` 里的数据。共 55 个用例，覆盖：账本重放、合并、建议校验/部分确认/幂等、事项名称规范化/历史名称与指认 `verdict`、查询流程、时间线游标分页、报告的周期边界/完成定义/排除项/平均口径/合并去重/定稿与修订/指纹冲突、token 鉴权、status 的 `app` 标记、Host 头过滤、代理无直接事项写入口、网页/CC 确认渠道、备份导出。
 
 CLI、服务管理与安装注册测试（Node 20+，使用临时目录和假探针，不需要启动后端）：
 
