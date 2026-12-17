@@ -31,12 +31,14 @@ ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0
 OutputDir={#OutputDir}
 OutputBaseFilename=Worklog-Setup-{#AppVersion}
+SetupIconFile=worklog.ico
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
 WizardSizePercent=110
 ShowLanguageDialog=no
 UninstallDisplayName={#AppName} {#AppVersion}
+UninstallDisplayIcon={app}\worklog.ico
 UsePreviousAppDir=yes
 CloseApplications=no
 RestartApplications=no
@@ -50,14 +52,15 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 
 [Files]
 Source: "{#StageDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "worklog.ico"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
-Name: "{group}\记工"; Filename: "{app}\启动记工.cmd"; WorkingDir: "{app}"; Comment: "启动记工服务并打开网页"
-Name: "{group}\配置记工端口"; Filename: "{app}\配置记工端口.cmd"; WorkingDir: "{app}"; Comment: "修改记工网页端口"
-Name: "{group}\停止记工"; Filename: "{app}\停止记工.cmd"; WorkingDir: "{app}"; Comment: "停止后台记工服务"
-Name: "{group}\修复 Claude Code 集成"; Filename: "{app}\修复ClaudeCode集成.cmd"; WorkingDir: "{app}"; Comment: "重新注册 Claude Code skill 与配置指针"
+Name: "{group}\记工"; Filename: "{app}\启动记工.cmd"; WorkingDir: "{app}"; IconFilename: "{app}\worklog.ico"; IconIndex: 0; Comment: "启动记工服务并打开网页"
+Name: "{group}\配置记工端口"; Filename: "{app}\配置记工端口.cmd"; WorkingDir: "{app}"; IconFilename: "{app}\worklog.ico"; IconIndex: 0; Comment: "修改记工网页端口"
+Name: "{group}\停止记工"; Filename: "{app}\停止记工.cmd"; WorkingDir: "{app}"; IconFilename: "{app}\worklog.ico"; IconIndex: 0; Comment: "停止后台记工服务"
+Name: "{group}\修复 Claude Code 集成"; Filename: "{app}\修复ClaudeCode集成.cmd"; WorkingDir: "{app}"; IconFilename: "{app}\worklog.ico"; IconIndex: 0; Comment: "重新注册 Claude Code skill 与配置指针"
 Name: "{group}\使用说明"; Filename: "{app}\README.md"; Comment: "打开使用说明"
-Name: "{autodesktop}\记工"; Filename: "{app}\启动记工.cmd"; WorkingDir: "{app}"; Tasks: desktopicon
+Name: "{autodesktop}\记工"; Filename: "{app}\启动记工.cmd"; WorkingDir: "{app}"; IconFilename: "{app}\worklog.ico"; IconIndex: 0; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\启动记工.cmd"; WorkingDir: "{app}"; Description: "立即启动记工"; Flags: nowait postinstall skipifsilent
