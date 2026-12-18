@@ -8,20 +8,27 @@ import { CapturePage } from './pages/CapturePage';
 import { ItemsPage } from './pages/ItemsPage';
 import { RemindersPage } from './pages/RemindersPage';
 import { ReportsPage } from './pages/ReportsPage';
+import { TemplatesPage } from './pages/TemplatesPage';
 import type { StatusInfo } from './types';
 
-type Tab = 'capture' | 'items' | 'reports' | 'reminders';
+type Tab = 'capture' | 'items' | 'reports' | 'templates' | 'reminders';
 
 const TABS: Array<{ value: Tab; label: string; icon: IconName; hint: string }> = [
   { value: 'capture', label: '记一笔', icon: 'pen', hint: '把刚发生的事说出来' },
   { value: 'items', label: '事项', icon: 'list', hint: '看进展，补记录' },
   { value: 'reports', label: '报告', icon: 'chart', hint: '周报、月报和依据' },
+  { value: 'templates', label: '自定义模板', icon: 'spark', hint: '日报周报月报的 skill 模板' },
   { value: 'reminders', label: '提醒', icon: 'bell', hint: '到点提醒，别错过' },
 ];
 
 function tabFromHash(): Tab {
   const value = window.location.hash.replace('#', '');
-  return value === 'items' || value === 'reports' || value === 'reminders' ? value : 'capture';
+  return value === 'items' ||
+    value === 'reports' ||
+    value === 'templates' ||
+    value === 'reminders'
+    ? value
+    : 'capture';
 }
 
 export default function App() {
@@ -156,6 +163,8 @@ export default function App() {
             <ItemsPage key="items" />
           ) : tab === 'reports' ? (
             <ReportsPage key="reports" status={status} />
+          ) : tab === 'templates' ? (
+            <TemplatesPage key="templates" />
           ) : tab === 'reminders' ? (
             <RemindersPage key="reminders" />
           ) : (

@@ -20,7 +20,6 @@ import type {
   ReportPayload,
   StatusInfo,
 } from '../types';
-import { ReportSkillsPanel } from './ReportSkillsPanel';
 
 const PRESETS: Array<{ value: Preset; label: string }> = [
   { value: 'this_week', label: '本周' },
@@ -203,8 +202,6 @@ export function ReportsPage({ status }: { status: StatusInfo }) {
           onFinalize={() => void finalize()}
         />
       )}
-
-      <ReportSkillsPanel />
     </div>
   );
 }
