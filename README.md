@@ -156,6 +156,8 @@ wl search-notes --stdin <<'JSON'
 {"q":"支付回调","limit":20}
 JSON
 wl stale --days 14
+wl stale --days 14 --as-of 2026-12-17
+wl notes --start 2026-12-15 --end 2026-12-16
 wl ignore-note <note-id>
 wl save-note --stdin <<'JSON'
 {"text":"今天把支付回调的签名校验补完了，进度 60%"}
@@ -165,6 +167,7 @@ wl submit-proposal <note-id> --stdin <<'JSON'
 JSON
 wl confirm <proposal-id> --all
 wl report-preview --preset this_week
+wl items --as-of 2026-12-21
 wl report-skills
 wl import-report-skill weekly --file draft-report-skill.md
 wl remind --stdin <<'JSON'
@@ -210,11 +213,11 @@ node scripts/build-installer.mjs
 ## 接口与信任边界
 
 - **浏览器接口 `/api/...`**：保存原话；原话全文检索 `GET /api/notes/search?q=`；忽略/恢复收件箱原话 `POST /api/notes/{id}/ignore|unignore`；建议的确认/丢弃；事项手动新建、补记、重开、合并预览/合并；搁置清单 `GET /api/stale?days=14`（只读聚合）；报告预览/定稿/下载；报告 skill 列表与导入 `GET /api/report-skills`、`POST /api/report-skills/{daily|weekly|monthly}`；提醒列表/待弹卡片 `GET /api/reminders?all=1`、`GET /api/reminders/due`，新建 `POST /api/reminders`，处理 `POST /api/reminders/{id}/ack|snooze|done|cancel`；数据库备份与 JSON 导出。**没有**「让服务端自己整理」的接口，也没有重试整理接口。
-- **代理接口 `/api/agent/...`**：保存原话（支持 `client_request_id` 幂等）、列收件箱/待确认、搜候选、看时间线、原话全文检索 `GET /api/agent/notes/search?q=`、忽略/恢复原话 `POST /api/agent/notes/{id}/ignore|unignore`、搁置清单 `GET /api/agent/stale?days=14`、报告 skill 列表与导入 `GET /api/agent/report-skills`、`POST /api/agent/report-skills/{daily|weekly|monthly}`、提醒 `GET/POST /api/agent/reminders` 与 `/api/agent/reminders/{id}/ack|snooze|done|cancel`、提交/确认/丢弃建议、合并预览/合并、报告预览/定稿。全部要 `Authorization: Bearer <token>`（token 来自 `backend/data/agent-token`；安装版在 `<data_root>/data/agent-token`；常量时间比较）。**不提供直接改事项字段、改状态或删事项的代理入口。**
+- **代理接口 `/api/agent/...`**：保存原话（支持 `client_request_id` 幂等）、列收件箱/待确认、按日期列原话 `GET /api/agent/notes?start=&end=`（`captured_on` 左闭右开、跨度 ≤62 天、默认排除已忽略，支持 `after_id` 游标与 `include_ignored`）、搜候选、看时间线、原话全文检索 `GET /api/agent/notes/search?q=`、忽略/恢复原话 `POST /api/agent/notes/{id}/ignore|unignore`、搁置清单 `GET /api/agent/stale?days=14`（可选 `as_of=YYYY-MM-DD` 按历史回放算闲置）、全部事项状态快照 `GET /api/agent/items?as_of=YYYY-MM-DD`（只读；按账本重放到该日期之前（不含）的状态，不传为当前，含 `first_seen_on`/`done_on`，供周报 skill 列未完成/计划中事项）、报告 skill 列表与导入 `GET /api/agent/report-skills`、`POST /api/agent/report-skills/{daily|weekly|monthly}`、提醒 `GET/POST /api/agent/reminders` 与 `/api/agent/reminders/{id}/ack|snooze|done|cancel`、提交/确认/丢弃建议、合并预览/合并、报告预览/定稿。全部要 `Authorization: Bearer <token>`（token 来自 `backend/data/agent-token`；安装版在 `<data_root>/data/agent-token`；常量时间比较）。**不提供直接改事项字段、改状态或删事项的代理入口。**
 - **定时提醒**：提醒单独存在 `reminders` 表，新建/处理提醒不写原话、不动事项账本（`source` 只记录来自 `web` 还是 `agent` 用于页面标签）。`remind_at` 是下一次触发的 UTC 时间；`time_of_day` 是创建时按配置时区取的本地 `HH:mm`，重复规则（每天 / 每周某天 1=周一…7=周日 / 每月某号，超出当月天数按月末）按它计算下一次；一次性提醒时间已过去会被拒绝，重复提醒的请求时间已过去会自动顺延到下一次。后端每 5 秒轮询到期提醒，标记 `fired_for_at` 后用 `java.awt.SystemTray` 托盘气泡弹系统通知（启动时在 `WorklogApplication.main` 里设置 `java.awt.headless=false`，无托盘/无桌面会话时自动跳过，不影响服务）；网页每 5 秒轮询 `GET /api/reminders/due` 在右下角显示持久卡片，服务停机期间错过的重复提醒只响一次并跳到未来的下一次。`snooze` 只写 `snooze_until`、不改 `remind_at`，所以“稍后提醒”不会打乱重复计划。`GET /api/status` 额外返回 `now`（本地时间带偏移 ISO，供 CC 推算提醒时间）。
 - **报告 skill 导入**：日报 / 周报 / 月报各对应一个固定名称的 Claude Code skill——`worklog-daily-report`、`worklog-weekly-report`、`worklog-monthly-report`，写入 `<skills-dir>/<固定名>/SKILL.md`（默认 `~/.claude/skills`，可用 `WORKLOG_SKILLS_DIR` 改）。导入内容必须有 `---` 包起来的 frontmatter 和非空 `description`（≤ 64KB）；服务端会把 `name:` 统一成固定名并覆盖同一个 `SKILL.md`（只覆盖这个文件，不删目录里的其他文件），所以同一类重复导入不会生成新 skill。未导入时接口返回每类的默认骨架 `default_content`。网页「报告」页底部可直接编辑/上传 md 导入，Claude Code 里则由 `/worklog` 设计好 md 后调用 `wl import-report-skill` 保存。
 - **本机访问限制**：服务只绑定 `127.0.0.1`；`HostHeaderFilter` 只接受 `127.0.0.1`、`localhost`、`[::1]`（不限端口，兼容 Vite 代理），其余 Host 一律 403，防止 DNS rebinding。`GET /api/status` 返回 `"app":"worklog-agent"`，供 CLI 确认端口上跑的是本服务而不是别的程序。
-- 报告指纹兼容旧版 Node 实现：相同已经确认的事实、周期和时区算出相同指纹；旧的已定稿报告不会被误判为过期。
+- 报告指纹兼容旧版 Node 实现：相同已经确认的事实、周期和时区算出相同指纹；旧的已定稿报告不会被误判为过期。报告预览的 `completed/active` 项在原有字段之外附带 `detail / first_seen_on / done_on / last_active_on`，`preview.categories` 提供按分类的同口径 `metrics`（这些增量字段不参与指纹）；旧定稿 payload 缺少这些字段时仍可正常反序列化。
 
 ## 数据、备份与恢复
 
@@ -234,7 +237,7 @@ cd backend
 JAVA_HOME=/c/Users/admin/.jdks/ms-21.0.12.1 ./mvnw test
 ```
 
-测试使用独立的 SQLite 文件 `backend/target/test-data/worklog.db`（`backend/src/test/resources/application.yml`），不需要安装任何数据库；每个用例前清空表，不会动 `backend/data/worklog.db` 里的数据。测试配置里 `worklog.reminders.enabled: false` 关闭提醒调度线程和托盘通知，提醒触发用显式时刻直接调服务验证。共 93 个用例，覆盖：账本重放、合并、建议校验/部分确认/幂等、事项名称规范化/历史名称与指认 `verdict`、查询流程、原话全文检索（FTS 中文短语、短词 LIKE 回退、通配符转义、鉴权与 limit）、旧库升级（补 `ignored_at` 列并重建 FTS 索引及触发器同步、补建 `reminders` 表）、搁置清单（闲置天数/排序/非活动事件排除/状态排除）、收件箱忽略与恢复（计数/冲突/鉴权）、报告 skill 导入（固定名称统一/覆盖更新/默认骨架/内容校验/鉴权）、定时提醒（输入校验与时区换算、一次性/每天/每周/每月触发与顺延、每月 31 日按月末截断、停机错过只响一次并跳到未来、稍后提醒不改重复计划且跨月不跳期、ack/done/cancel 状态与冲突、网页/代理接口与鉴权、`status.now`、备份导出包含 reminders）、时间线游标分页、报告的周期边界/完成定义/排除项/平均口径/合并去重/定稿与修订/指纹冲突、token 鉴权、status 的 `app` 标记、Host 头过滤、代理无直接事项写入口、网页/CC 确认渠道、备份导出。
+测试使用独立的 SQLite 文件 `backend/target/test-data/worklog.db`（`backend/src/test/resources/application.yml`），不需要安装任何数据库；每个用例前清空表，不会动 `backend/data/worklog.db` 里的数据。测试配置里 `worklog.reminders.enabled: false` 关闭提醒调度线程和托盘通知，提醒触发用显式时刻直接调服务验证。共 108 个用例，覆盖：账本重放、合并、建议校验/部分确认/幂等、事项名称规范化/历史名称与指认 `verdict`、查询流程、原话全文检索（FTS 中文短语、短词 LIKE 回退、通配符转义、鉴权与 limit）、按日期列原话（左闭右开、时间正序、游标分页、默认排除已忽略、区间校验/游标校验/鉴权）、旧库升级（补 `ignored_at` 列并重建 FTS 索引及触发器同步、补建 `reminders` 表）、搁置清单（闲置天数/排序/非活动事件排除/状态排除、`as_of` 历史回放与校验）、事项快照（`as_of` 左闭右开、之后新建不出现、合并来源隐藏、未分类排最后、`first_seen_on`/`done_on`、日期校验与鉴权）、收件箱忽略与恢复（计数/冲突/鉴权）、报告 skill 导入（固定名称统一/覆盖更新/默认骨架/内容校验/鉴权）、定时提醒（输入校验与时区换算、一次性/每天/每周/每月触发与顺延、每月 31 日按月末截断、停机错过只响一次并跳到未来、稍后提醒不改重复计划且跨月不跳期、ack/done/cancel 状态与冲突、网页/代理接口与鉴权、`status.now`、备份导出包含 reminders）、时间线游标分页、报告的周期边界/完成定义/排除项/平均口径/合并去重/定稿与修订/指纹冲突、报告项的 `detail`/日期字段、分类汇总口径一致、旧 payload 兼容、token 鉴权、status 的 `app` 标记、Host 头过滤、代理无直接事项写入口、网页/CC 确认渠道、备份导出。
 
 CLI、服务管理与安装注册测试（Node 20+，使用临时目录和假探针，不需要启动后端）：
 

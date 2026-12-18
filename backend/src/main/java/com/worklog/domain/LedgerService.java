@@ -447,6 +447,46 @@ public class LedgerService {
         return jdbc.query(sql, this::mapItem);
     }
 
+    /**
+     * Read-only snapshot of every non-merged item replayed as of {@code asOf} (exclusive),
+     * matching the report period-end semantics; {@code asOf == null} means current state.
+     * Items whose first event is on/after {@code asOf} did not exist yet and are omitted.
+     */
+    public Models.ItemsAsOf listItemsAsOf(String asOf) {
+        List<String> ids = jdbc.query(
+                "SELECT id FROM items WHERE merged_into IS NULL", (rs, rowNum) -> rs.getString(1)
+        );
+        List<Models.ItemSnapshot> items = new ArrayList<>();
+        for (String id : ids) {
+            Models.ReplayState replayed = stateAt(id, asOf);
+            if (replayed.events().isEmpty()) {
+                continue;
+            }
+            items.add(new Models.ItemSnapshot(
+                    id,
+                    replayed.title() != null ? replayed.title() : "（未命名事项）",
+                    replayed.category(), replayed.status(), replayed.progress(), replayed.progressBasis(),
+                    replayed.events().get(0).occurredOn(),
+                    "done".equals(replayed.status()) ? replayed.lastDoneEntryDate() : null
+            ));
+        }
+        items.sort((a, b) -> {
+            boolean aNoCategory = a.category() == null || a.category().isBlank();
+            boolean bNoCategory = b.category() == null || b.category().isBlank();
+            if (aNoCategory != bNoCategory) {
+                return aNoCategory ? 1 : -1;
+            }
+            if (!aNoCategory) {
+                int byCategory = ReportService.compareTitle(a.category(), b.category(), a.itemId(), b.itemId());
+                if (byCategory != 0) {
+                    return byCategory;
+                }
+            }
+            return ReportService.compareTitle(a.title(), b.title(), a.itemId(), b.itemId());
+        });
+        return new Models.ItemsAsOf(asOf, time.today(), items);
+    }
+
     public List<String> listCategories() {
         return jdbc.query(
                 "SELECT DISTINCT category FROM items WHERE merged_into IS NULL AND category IS NOT NULL AND TRIM(category) <> '' ORDER BY category",
@@ -502,7 +542,55 @@ public class LedgerService {
         }
         result.sort(Comparator.comparing(Models.StaleItem::lastActiveOn)
                 .thenComparing(Models.StaleItem::title, Comparator.nullsLast(Comparator.naturalOrder())));
-        return new Models.StaleResult(days, today, result.size() > limit ? List.copyOf(result.subList(0, limit)) : result);
+        return new Models.StaleResult(days, today, null,
+                result.size() > limit ? List.copyOf(result.subList(0, limit)) : result);
+    }
+
+    /**
+     * Historical variant of {@link #listStaleItems}: replays every non-merged item as of
+     * {@code asOf} (exclusive) and measures idle days against {@code asOf} instead of today.
+     * Live-row timestamps are omitted because they would reflect a later state.
+     */
+    public Models.StaleResult listStaleItemsAsOf(int days, int limit, String asOf) {
+        long asOfEpoch = TimeService.parseDate(asOf).toEpochDay();
+        List<String> ids = jdbc.query(
+                "SELECT id FROM items WHERE merged_into IS NULL", (rs, rowNum) -> rs.getString(1)
+        );
+        List<Models.StaleItem> result = new ArrayList<>();
+        for (String id : ids) {
+            Models.ReplayState replayed = stateAt(id, asOf);
+            if (replayed.events().isEmpty()
+                    || !(replayed.status().equals("in_progress") || replayed.status().equals("blocked"))) {
+                continue;
+            }
+            String lastActiveOn = null;
+            for (Models.ItemEvent event : replayed.events()) {
+                if (event.activity()) {
+                    lastActiveOn = event.occurredOn();
+                }
+            }
+            if (lastActiveOn == null) {
+                lastActiveOn = replayed.events().get(0).occurredOn();
+            }
+            int daysIdle = (int) (asOfEpoch - TimeService.parseDate(lastActiveOn).toEpochDay());
+            if (daysIdle < days) {
+                continue;
+            }
+            Models.ItemEvent lastEvent = replayed.events().stream()
+                    .max(Comparator.comparing(Models.ItemEvent::occurredOn).thenComparingLong(Models.ItemEvent::id))
+                    .orElseThrow();
+            result.add(new Models.StaleItem(
+                    id,
+                    replayed.title() != null ? replayed.title() : "（未命名事项）",
+                    replayed.category(), replayed.detail(), replayed.status(),
+                    replayed.progress(), replayed.progressBasis(), null, null, null,
+                    lastActiveOn, daysIdle, lastEvent.summary(), lastEvent.occurredOn()
+            ));
+        }
+        result.sort(Comparator.comparing(Models.StaleItem::lastActiveOn)
+                .thenComparing(Models.StaleItem::title, Comparator.nullsLast(Comparator.naturalOrder())));
+        return new Models.StaleResult(days, time.today(), asOf,
+                result.size() > limit ? List.copyOf(result.subList(0, limit)) : result);
     }
 
     public void registerItemName(String itemId, String name, String source, String at) {

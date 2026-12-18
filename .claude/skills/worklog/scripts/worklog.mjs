@@ -229,10 +229,12 @@ const help = `worklog CLI（只访问本机代理接口）
   inbox [--limit 30]
   pending [--limit 30]
   note <note-id>
+  notes --start YYYY-MM-DD --end YYYY-MM-DD [--limit 100] [--after <note-id>] [--include-ignored]（按日期列出原话；结束日不含）
   save-note --stdin <<'JSON'  JSON: {"text":"原话","client_request_id":"可选"}
   search --stdin <<'JSON'     JSON: {"q":"关键词","limit":12}
   search-notes --stdin <<'JSON'  JSON: {"q":"关键词","limit":20}（原话全文检索）
-  stale [--days 14] [--limit 20]（搁置清单：很久没推进的事项）
+  stale [--days 14] [--limit 20] [--as-of YYYY-MM-DD]（搁置清单：很久没推进的事项；--as-of 取该日期之前（不含）的状态）
+  items [--as-of YYYY-MM-DD]（全部未合并事项；--as-of 取该日期之前（不含）的期末状态，不传为当前）
   ignore-note <note-id>
   unignore-note <note-id>
   timeline <item-id> [--limit 100] [--before <event-id>]
@@ -333,6 +335,20 @@ async function main() {
       process.stdout.write(JSON.stringify(await request('GET', `/api/agent/notes/${enc(id)}`)) + '\n');
       return;
     }
+    case 'notes': {
+      if (typeof flags.start !== 'string' || typeof flags.end !== 'string') {
+        throw new CliError('用法：notes --start YYYY-MM-DD --end YYYY-MM-DD [--limit 100] [--after <note-id>] [--include-ignored]', 2);
+      }
+      const params = new URLSearchParams({ start: flags.start, end: flags.end });
+      if (typeof flags.limit === 'string') params.set('limit', flags.limit);
+      if (typeof flags.after === 'string') params.set('after_id', flags.after);
+      if (flags['include-ignored'] === true || flags['include-ignored'] === '1'
+        || flags['include-ignored'] === 'true') {
+        params.set('include_ignored', '1');
+      }
+      process.stdout.write(JSON.stringify(await request('GET', `/api/agent/notes?${params}`)) + '\n');
+      return;
+    }
     case 'save-note': {
       const body = readJsonBody(flags, '原话 JSON');
       if (typeof body.text !== 'string') throw new CliError('原话 JSON 需要 text 字段', 2);
@@ -375,9 +391,27 @@ async function main() {
       const params = new URLSearchParams();
       if (flags.days) params.set('days', String(flags.days));
       if (flags.limit) params.set('limit', String(flags.limit));
+      if (typeof flags['as-of'] === 'string') {
+        params.set('as_of', flags['as-of']);
+      } else if (flags['as-of'] !== undefined) {
+        throw new CliError('用法：stale [--days 14] [--limit 20] [--as-of YYYY-MM-DD]', 2);
+      }
       const query = params.toString();
       process.stdout.write(
         JSON.stringify(await request('GET', `/api/agent/stale${query ? `?${query}` : ''}`)) + '\n',
+      );
+      return;
+    }
+    case 'items': {
+      const params = new URLSearchParams();
+      if (typeof flags['as-of'] === 'string') {
+        params.set('as_of', flags['as-of']);
+      } else if (flags['as-of'] !== undefined) {
+        throw new CliError('用法：items [--as-of YYYY-MM-DD]', 2);
+      }
+      const query = params.toString();
+      process.stdout.write(
+        JSON.stringify(await request('GET', `/api/agent/items${query ? `?${query}` : ''}`)) + '\n',
       );
       return;
     }

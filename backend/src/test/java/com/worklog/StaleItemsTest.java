@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Test;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -55,6 +56,67 @@ class StaleItemsTest extends IntegrationTestBase {
             input.summary = "又有进展了";
         });
         assertEquals(0, ledger.listStaleItems(14, 20, TODAY).items().size());
+    }
+
+    @Test
+    void asOfReplaysStatusAndActivityAtExclusiveDate() {
+        Models.Item idle = startItem("a很久没动的事", "2026-11-01");
+        Models.Item laterActive = startItem("后来推进的事", "2026-11-20");
+        record(laterActive.id(), "2026-12-10", input -> input.progress(50));
+        Models.Item finished = startItem("后来完成的事", "2026-11-01");
+        record(finished.id(), "2026-12-16", input -> {
+            input.status("done");
+            input.summary = "完成了";
+        });
+
+        Models.StaleResult asOfDec10 = ledger.listStaleItemsAsOf(14, 20, "2026-12-10");
+        assertEquals("2026-12-10", asOfDec10.asOf());
+        assertEquals(time.today(), asOfDec10.today());
+        // The Dec 10 progress update is outside [.., 2026-12-10), so laterActive is still idle 20 days.
+        assertEquals(List.of(idle.id(), finished.id(), laterActive.id()),
+                asOfDec10.items().stream().map(Models.StaleItem::id).toList());
+        Models.StaleItem finishedAtDec10 = asOfDec10.items().get(1);
+        assertEquals(39, finishedAtDec10.daysIdle());
+        assertEquals("2026-11-01", finishedAtDec10.lastActiveOn());
+        assertEquals("开始 后来完成的事", finishedAtDec10.lastSummary());
+        assertEquals("2026-11-01", finishedAtDec10.lastOccurredOn());
+        assertNull(finishedAtDec10.createdAt());
+        assertNull(finishedAtDec10.updatedAt());
+
+        Models.StaleResult asOfDec11 = ledger.listStaleItemsAsOf(14, 20, "2026-12-11");
+        // Dec 10 is before as_of, so laterActive is only 1 day idle and drops out.
+        assertEquals(List.of(idle.id(), finished.id()),
+                asOfDec11.items().stream().map(Models.StaleItem::id).toList());
+        assertEquals(40, asOfDec11.items().get(1).daysIdle());
+
+        Models.StaleResult current = ledger.listStaleItemsAsOf(14, 20, TODAY);
+        // finished is done by TODAY; laterActive's Dec 10 update keeps it out of the 14-day list.
+        assertEquals(List.of(idle.id()),
+                current.items().stream().map(Models.StaleItem::id).toList());
+    }
+
+    @Test
+    void endpointSupportsAsOfAndValidatesIt() throws Exception {
+        Models.Item idle = startItem("很老的一件事", "2026-11-01");
+        mockMvc.perform(get("/api/agent/stale").param("as_of", "2026-11-14")
+                        .header("Authorization", bearer()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.as_of").value("2026-11-14"))
+                .andExpect(jsonPath("$.days").value(14))
+                .andExpect(jsonPath("$.items.length()").value(0));
+        mockMvc.perform(get("/api/agent/stale").param("as_of", "2026-12-01")
+                        .param("days", "14")
+                        .header("Authorization", bearer()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.as_of").value("2026-12-01"))
+                .andExpect(jsonPath("$.items.length()").value(1))
+                .andExpect(jsonPath("$.items[0].id").value(idle.id()))
+                .andExpect(jsonPath("$.items[0].days_idle").value(30))
+                .andExpect(jsonPath("$.items[0].created_at").value(org.hamcrest.Matchers.nullValue()));
+        mockMvc.perform(get("/api/agent/stale").param("as_of", "2026-13-01")
+                        .header("Authorization", bearer()))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("日期格式应为 YYYY-MM-DD"));
     }
 
     @Test

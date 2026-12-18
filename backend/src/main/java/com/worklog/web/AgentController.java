@@ -66,6 +66,20 @@ public class AgentController {
         return ApiMaps.of("note", proposals.getNote(id));
     }
 
+    @GetMapping("/notes")
+    public Models.NoteRangeResult listNotes(@RequestParam(name = "start", required = false) String start,
+                                            @RequestParam(name = "end", required = false) String end,
+                                            @RequestParam(name = "limit", required = false) String limit,
+                                            @RequestParam(name = "after_id", required = false) String afterId,
+                                            @RequestParam(name = "include_ignored", required = false) String includeIgnored) {
+        if (start == null || start.isBlank() || end == null || end.isBlank()) {
+            throw new DomainException("需要同时提供 start 和 end（YYYY-MM-DD）");
+        }
+        boolean include = "1".equals(includeIgnored) || "true".equalsIgnoreCase(includeIgnored);
+        return proposals.listNotesInRange(start.trim(), end.trim(),
+                WebController.parseLimit(limit, 100), afterId, include);
+    }
+
     @GetMapping("/notes/search")
     public Models.NoteSearchResult searchNotes(@RequestParam(name = "q", required = false) String query,
                                                @RequestParam(name = "limit", required = false) String limit) {
@@ -84,8 +98,16 @@ public class AgentController {
 
     @GetMapping("/stale")
     public Models.StaleResult staleItems(@RequestParam(name = "days", required = false) String days,
-                                         @RequestParam(name = "limit", required = false) String limit) {
+                                         @RequestParam(name = "limit", required = false) String limit,
+                                         @RequestParam(name = "as_of", required = false) String asOf) {
         int parsedLimit = Math.max(1, Math.min(WebController.parseLimit(limit, 20), 50));
+        String date = asOf == null || asOf.isBlank() ? null : asOf.trim();
+        if (date != null && !TimeService.isDateString(date)) {
+            throw new DomainException("日期格式应为 YYYY-MM-DD");
+        }
+        if (date != null) {
+            return ledger.listStaleItemsAsOf(WebController.parseDays(days), parsedLimit, date);
+        }
         return ledger.listStaleItems(WebController.parseDays(days), parsedLimit, time.today());
     }
 
@@ -94,6 +116,15 @@ public class AgentController {
                                            @RequestParam(name = "limit", required = false) String limit) {
         int parsed = WebController.parseLimit(limit, 12);
         return validator.search(query == null ? "" : query, parsed);
+    }
+
+    @GetMapping("/items")
+    public Models.ItemsAsOf items(@RequestParam(name = "as_of", required = false) String asOf) {
+        String date = asOf == null || asOf.isBlank() ? null : asOf.trim();
+        if (date != null && !TimeService.isDateString(date)) {
+            throw new DomainException("日期格式应为 YYYY-MM-DD");
+        }
+        return ledger.listItemsAsOf(date);
     }
 
     @GetMapping("/items/{id}")

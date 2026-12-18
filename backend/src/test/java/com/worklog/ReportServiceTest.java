@@ -1,5 +1,6 @@
 package com.worklog;
 
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.worklog.domain.LedgerService;
 import com.worklog.domain.Models;
 import com.worklog.domain.TimeService;
@@ -9,6 +10,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -238,6 +240,115 @@ class ReportServiceTest extends IntegrationTestBase {
             conflicted = true;
         }
         assertTrue(conflicted);
+    }
+
+    @Test
+    void exposesItemFactsAndPerCategoryMetrics() {
+        Models.Item backend = createItem("登录联调", "后端", "目标：登录接口联调通过", "2026-12-15", "in_progress", 40);
+        record(backend.id(), "2026-12-16", input -> input.progress(80));
+        Models.Item frontend = createItem("首页改版", "前端", null, "2026-12-14", "in_progress", 30);
+        record(frontend.id(), "2026-12-16", input -> {
+            input.status("done");
+            input.summary = "首页改版完成";
+        });
+        createItem("临时杂事", null, null, "2026-12-15", "in_progress", null);
+
+        Models.ReportPayload report = reports.computeReport(week(), TZ);
+        Models.ReportItem completed = report.completed().get(0);
+        assertEquals("首页改版", completed.title());
+        assertEquals("2026-12-14", completed.firstSeenOn());
+        assertEquals("2026-12-16", completed.doneOn());
+        assertEquals("2026-12-16", completed.lastActiveOn());
+        assertNull(completed.detail());
+
+        Models.ReportItem activeBackend = report.active().stream()
+                .filter(item -> item.title().equals("登录联调")).findFirst().orElseThrow();
+        assertEquals("目标：登录接口联调通过", activeBackend.detail());
+        assertEquals("2026-12-15", activeBackend.firstSeenOn());
+        assertNull(activeBackend.doneOn());
+        assertEquals("2026-12-16", activeBackend.lastActiveOn());
+
+        Models.ReportItem uncategorized = report.active().stream()
+                .filter(item -> item.title().equals("临时杂事")).findFirst().orElseThrow();
+        assertEquals("2026-12-15", uncategorized.lastActiveOn());
+        assertNull(uncategorized.doneOn());
+
+        assertEquals(List.of("后端", "前端", "未分类"),
+                report.categories().stream().map(Models.ReportCategoryMetrics::categoryLabel).toList());
+        Models.ReportCategoryMetrics backendRow = report.categories().get(0);
+        assertEquals("后端", backendRow.category());
+        assertEquals(0, backendRow.metrics().completed());
+        assertEquals(1, backendRow.metrics().active());
+        assertEquals(1, backendRow.metrics().denominator());
+        assertEquals(0.0, backendRow.metrics().completionRate(), 0.0001);
+        assertEquals(80.0, backendRow.metrics().avgStated(), 0.0001);
+        Models.ReportCategoryMetrics frontendRow = report.categories().get(1);
+        assertEquals(1, frontendRow.metrics().completed());
+        assertEquals(0, frontendRow.metrics().active());
+        assertEquals(1.0, frontendRow.metrics().completionRate(), 0.0001);
+        assertNull(frontendRow.metrics().avgStated());
+        Models.ReportCategoryMetrics uncategorizedRow = report.categories().get(2);
+        assertNull(uncategorizedRow.category());
+        assertEquals(1, uncategorizedRow.metrics().active());
+        assertEquals(0, uncategorizedRow.metrics().knownProgress());
+        assertNull(uncategorizedRow.metrics().avgWithEstimates());
+
+        int categoryCompleted = report.categories().stream().mapToInt(row -> row.metrics().completed()).sum();
+        int categoryActive = report.categories().stream().mapToInt(row -> row.metrics().active()).sum();
+        assertEquals(report.metrics().completed(), categoryCompleted);
+        assertEquals(report.metrics().active(), categoryActive);
+    }
+
+    @Test
+    void clearsDoneOnWhenReopened() {
+        Models.Item item = createItem("反复的事", "后端", null, "2026-12-15", "in_progress", 50);
+        record(item.id(), "2026-12-16", input -> input.status("done"));
+        assertEquals("2026-12-16", reports.computeReport(week(), TZ).completed().get(0).doneOn());
+
+        record(item.id(), "2026-12-17", input -> input.status("in_progress"));
+        Models.ReportPayload report = reports.computeReport(week(), TZ);
+        assertEquals(0, report.completed().size());
+        assertNull(report.active().get(0).doneOn());
+        assertEquals("2026-12-17", report.active().get(0).lastActiveOn());
+    }
+
+    @Test
+    void keepsFingerprintAndReadsLegacyPayloadsWithoutNewFields() throws Exception {
+        Models.Item item = createItem("指纹事项", "后端", "说明", "2026-12-15", "in_progress", 40);
+        record(item.id(), "2026-12-16", input -> input.progress(60));
+        Models.ReportPayload report = reports.computeReport(week(), TZ);
+
+        Map<String, Object> legacy = json.readValue(json.writeValueAsString(report),
+                new TypeReference<Map<String, Object>>() {});
+        legacy.remove("categories");
+        for (String key : List.of("completed", "active")) {
+            for (Object entry : (List<?>) legacy.get(key)) {
+                @SuppressWarnings("unchecked")
+                Map<String, Object> itemMap = (Map<String, Object>) entry;
+                itemMap.remove("detail");
+                itemMap.remove("first_seen_on");
+                itemMap.remove("done_on");
+                itemMap.remove("last_active_on");
+            }
+        }
+        Models.ReportPayload old = json.readValue(json.writeValueAsString(legacy), Models.ReportPayload.class);
+        assertTrue(old.categories().isEmpty());
+        assertNull(old.active().get(0).detail());
+        assertEquals(report.fingerprint(), old.fingerprint());
+    }
+
+    private Models.Item createItem(String title, String category, String detail, String occurredOn,
+                                   String status, Integer progress) {
+        LedgerService.CreateItemInput input = new LedgerService.CreateItemInput();
+        input.title = title;
+        input.category = category;
+        input.detail = detail;
+        input.status = status;
+        input.progress = progress;
+        input.progressBasis = progress == null ? null : "stated";
+        input.occurredOn = occurredOn;
+        input.summary = "开始 " + title;
+        return ledger.createItem(input, recorded());
     }
 
     private static LedgerService.UpdateItemInput updateInput(

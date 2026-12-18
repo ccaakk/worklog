@@ -107,6 +107,8 @@ wl service ensure
 
 `brief <item-id> [--limit 50]` 返回 `{item, events, total, has_more, source_notes:[{id, captured_on, raw_text, raw_text_truncated}]}`：`item.detail` 是需求说明，`events` 是最近事件，`source_notes` 是该事项关联的原始原话（创建时的原话优先，最多 6 条，每条最多 2000 字）。用于回答“这个需求是干嘛的/要怎么做”或帮用户回忆搁置需求，只读，不写入。
 
+`notes --start YYYY-MM-DD --end YYYY-MM-DD [--limit 100] [--after <note-id>] [--include-ignored]` 按日期列出原话（`captured_on` 左闭右开，跨度最多 62 天，默认排除已忽略），按时间正序返回 `{start, end, notes:[{id, raw_text, captured_at, captured_on, client_request_id, ignored_at, proposal}], has_more, next_after_id}`；`has_more` 为 true 时把 `next_after_id` 传给 `--after` 翻页。用于日报/周报/月报里列某个周期的原话依据。
+
 `status` 返回 `{app, timezone, today, now, pending_notes, pending_proposals}`；`now` 是本地时间带时区偏移（秒级，如 `2026-12-18T09:45:12+08:00`），用于推算提醒时间。
 
 `remind --stdin` 请求：`{"text":"给王工回电话","remind_at":"2026-12-19T15:00:00+08:00","repeat_kind":"none"}`（`repeat_kind` 可选 `none | daily | weekly | monthly`；`weekly` 带 `repeat_weekday`：1=周一…7=周日；`monthly` 带 `repeat_day`：1..31）。`remind_at` 用带偏移的 ISO 时间，或 `YYYY-MM-DDTHH:mm`（按服务端时区）。返回 `{"reminder":{id, text, remind_at, repeat_kind, repeat_weekday, repeat_day, time_of_day, status, fired_for_at, fired_at, acknowledged_at, snooze_until, created_at, updated_at, source}}`；`remind_at` 是下一次触发的 UTC 时间（`time_of_day` 是本地 `HH:mm`）。
@@ -190,7 +192,7 @@ wl service ensure
 
 用户问“有什么搁置很久的 / 好久没推进的 / 哪些事断了”时：
 
-1. 调 `stale [--days 14]`（`--days` 默认 14，可按用户说的天数传，如 `--days 30`；`--limit` 默认 20）；返回 `{days, today, items: [{id, title, category, status, progress, progress_basis, last_active_on, days_idle, last_summary, last_occurred_on}]}`。
+1. 调 `stale [--days 14] [--as-of YYYY-MM-DD]`（`--days` 默认 14，可按用户说的天数传，如 `--days 30`；`--limit` 默认 20；`--as-of` 取该日期之前（不含）的期末状态，闲置天数按 `as_of` 计算，不传按当前状态）；返回 `{days, today, as_of, items: [{id, title, category, detail, status, progress, progress_basis, last_active_on, days_idle, last_summary, last_occurred_on}]}`。
 2. 按 `days_idle` 从大到小列出（服务端已排好）：标题、状态、进度（`progress_basis=confirmed_estimate` 标“估算”，为空写“未评估”）、闲置天数、最近一条进展摘要和日期。
 3. 用户想细看某一条，再按“回忆需求”的流程调 `brief <id>` 出需求提示卡；清单本身只读，不写账。
 
@@ -222,7 +224,11 @@ wl service ensure
    ```bash
    wl report-preview --preset this_week
    ```
-   返回 `period`、`preview`（含 `metrics/completed/active/excluded/rule_notes/fingerprint`）、`current`（`has_final/stale/same_as_latest/latest_id/latest_version`）和 `versions`。
+   返回 `period`、`preview`（含 `metrics/completed/active/excluded/categories/rule_notes/fingerprint`）、`current`（`has_final/stale/same_as_latest/latest_id/latest_version`）和 `versions`。
+   - `completed/active` 里每项还带 `detail`（需求说明）、`first_seen_on`（截至期末首次记录日）、`done_on`（期末状态为完成时的完成日）、`last_active_on`（期末前最近一次有进展的日期）。
+   - `preview.categories` 是按分类汇总的 `[{category, category_label, metrics}]`，`metrics` 与全局同口径（`category` 为空表示未分类，排在最后）；列分类完成率/平均进度时直接用这一行，不要自己把事项重新相除。
+   - 需要“截至期末仍未完成 / 计划中的全部事项”时（例如周报要列所有需求），调 `wl items --as-of <period.end>`：返回 `{as_of, today, items: [{item_id, title, category, status, progress, progress_basis, first_seen_on, done_on}]}`，是截至 `as_of`（不含当天，与 `period.end` 同口径）的全部未合并事项；不传 `--as-of` 为当前状态。本期新增需求取 `first_seen_on` 落在 `[period.start, period.end)` 的事项。它只补充事项清单，不改变完成率和计入规则。
+   - 需要某个周期的原话依据调 `wl notes --start <period.start> --end <period.end>`；需要“截至期末搁置很久的事”调 `wl stale --days 14 --as-of <period.end>`。
 3. 只根据返回内容整理回答：
    - **完成率**：`preview.metrics.completion_rate`；为 `null` 时写“不适用（本期计入的事项为 0）”。分母是 `denominator = completed + active`，即本期完成事项数 + 期末仍推进/受阻且本期有记录的事项数。可以写成“完成率 X%（完成 A 项 ÷ 计入 B 项）”。格式化百分比时只做 ×100 和取整/保留一位小数，不改口径。
    - **完成事项**：`preview.completed` 的标题、分类、关键事件摘要/变化；引用 `events[].evidence` 可给依据，但别大段贴原始 JSON。

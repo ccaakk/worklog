@@ -147,6 +147,15 @@ public final class Models {
     ) {
     }
 
+    public record NoteRangeResult(
+            String start,
+            String end,
+            List<NoteView> notes,
+            boolean hasMore,
+            String nextAfterId
+    ) {
+    }
+
     public record StaleItem(
             String id,
             String title,
@@ -168,6 +177,7 @@ public final class Models {
     public record StaleResult(
             int days,
             String today,
+            String asOf,
             List<StaleItem> items
     ) {
     }
@@ -301,10 +311,21 @@ public final class Models {
             String itemId,
             String title,
             String category,
+            String detail,
             String status,
             Integer progress,
             String progressBasis,
+            String firstSeenOn,
+            String doneOn,
+            String lastActiveOn,
             List<ReportEvent> events
+    ) {
+    }
+
+    public record ReportCategoryMetrics(
+            String category,
+            String categoryLabel,
+            ReportMetrics metrics
     ) {
     }
 
@@ -327,9 +348,13 @@ public final class Models {
             List<ReportItem> completed,
             List<ReportItem> active,
             List<ReportExcludedItem> excluded,
+            List<ReportCategoryMetrics> categories,
             List<String> ruleNotes,
             String fingerprint
     ) {
+        public ReportPayload {
+            categories = categories == null ? List.of() : categories;
+        }
     }
 
     public record ReportRecord(
@@ -382,6 +407,25 @@ public final class Models {
             ReportPayload preview,
             ReportCurrent current,
             List<ReportVersionView> versions
+    ) {
+    }
+
+    public record ItemSnapshot(
+            String itemId,
+            String title,
+            String category,
+            String status,
+            Integer progress,
+            String progressBasis,
+            String firstSeenOn,
+            String doneOn
+    ) {
+    }
+
+    public record ItemsAsOf(
+            String asOf,
+            String today,
+            List<ItemSnapshot> items
     ) {
     }
 

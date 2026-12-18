@@ -200,6 +200,60 @@ public class ProposalService {
         return new Models.NoteSearchResult(q, hits);
     }
 
+    /**
+     * Notes captured inside {@code [start, end)} in chronological order, optionally including
+     * ignored notes. {@code afterId} is an exclusive cursor from a previous page's
+     * {@code next_after_id}. Spans are capped at 62 days to bound the response size.
+     */
+    public Models.NoteRangeResult listNotesInRange(String start, String end, int requestedLimit,
+                                                   String afterId, boolean includeIgnored) {
+        if (!TimeService.isDateString(start) || !TimeService.isDateString(end)) {
+            throw new DomainException("日期格式应为 YYYY-MM-DD");
+        }
+        if (start.compareTo(end) >= 0) {
+            throw new DomainException("日期范围无效：开始日期必须早于结束日期");
+        }
+        long spanDays = java.time.temporal.ChronoUnit.DAYS.between(
+                TimeService.parseDate(start), TimeService.parseDate(end));
+        if (spanDays > 62) {
+            throw new DomainException("日期范围不能超过 62 天");
+        }
+        int limit = Math.max(1, Math.min(requestedLimit, 200));
+
+        StringBuilder sql = new StringBuilder(
+                "SELECT * FROM notes WHERE captured_on >= ? AND captured_on < ?");
+        List<Object> args = new ArrayList<>();
+        args.add(start);
+        args.add(end);
+        if (!includeIgnored) {
+            sql.append(" AND ignored_at IS NULL");
+        }
+        if (afterId != null && !afterId.isBlank()) {
+            NoteRow cursor = findNote(afterId.trim());
+            if (cursor == null) {
+                throw new DomainException("分页游标无效");
+            }
+            sql.append(" AND (captured_on > ? OR (captured_on = ? AND (captured_at > ? OR (captured_at = ? AND id > ?))))");
+            args.add(cursor.capturedOn());
+            args.add(cursor.capturedOn());
+            args.add(cursor.capturedAt());
+            args.add(cursor.capturedAt());
+            args.add(cursor.id());
+        }
+        sql.append(" ORDER BY captured_on ASC, captured_at ASC, id ASC LIMIT ?");
+        args.add(limit + 1);
+        List<NoteRow> rows = jdbc.query(sql.toString(), this::mapNote, args.toArray());
+
+        boolean hasMore = rows.size() > limit;
+        List<NoteRow> page = hasMore ? rows.subList(0, limit) : rows;
+        List<Models.NoteView> views = new ArrayList<>();
+        for (NoteRow row : page) {
+            views.add(noteView(row));
+        }
+        String nextAfterId = hasMore ? page.get(page.size() - 1).id() : null;
+        return new Models.NoteRangeResult(start, end, views, hasMore, nextAfterId);
+    }
+
     private static String snippetOf(String text, String query) {
         int index = text.toLowerCase(java.util.Locale.ROOT).indexOf(query.toLowerCase(java.util.Locale.ROOT));
         if (index < 0) {

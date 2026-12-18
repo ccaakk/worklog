@@ -113,8 +113,69 @@ public class ReportService {
                 reportEvents.add(new Models.ReportEvent(event.id(), event.occurredOn(), summary, event.evidence(), changes));
             }
         }
-        return new Models.ReportItem(base.itemId(), base.title(), base.category(), base.status(),
-                base.progress(), base.progressBasis(), reportEvents);
+        return new Models.ReportItem(base.itemId(), base.title(), base.category(), base.detail(), base.status(),
+                base.progress(), base.progressBasis(), base.firstSeenOn(), base.doneOn(), base.lastActiveOn(),
+                reportEvents);
+    }
+
+    private static Models.ReportMetrics computeMetrics(List<Models.ReportItem> completed, List<Models.ReportItem> active) {
+        List<Models.ReportItem> knownItems = active.stream().filter(item -> item.progress() != null).toList();
+        List<Models.ReportItem> statedItems = knownItems.stream()
+                .filter(item -> "stated".equals(item.progressBasis())).toList();
+        List<Models.ReportItem> estimatedItems = knownItems.stream()
+                .filter(item -> "confirmed_estimate".equals(item.progressBasis())).toList();
+        int denominator = completed.size() + active.size();
+        return new Models.ReportMetrics(
+                completed.size(),
+                active.size(),
+                denominator,
+                denominator == 0 ? null : completed.size() / (double) denominator,
+                knownItems.size(),
+                statedItems.size(),
+                estimatedItems.size(),
+                average(statedItems.stream().map(Models.ReportItem::progress).toList()),
+                average(knownItems.stream().map(Models.ReportItem::progress).toList())
+        );
+    }
+
+    private static String normalizedCategory(String category) {
+        return category == null || category.isBlank() ? null : category;
+    }
+
+    private static List<Models.ReportCategoryMetrics> computeCategoryMetrics(
+            List<Models.ReportItem> completed, List<Models.ReportItem> active) {
+        List<String> categories = new ArrayList<>();
+        for (Models.ReportItem item : completed) {
+            String category = normalizedCategory(item.category());
+            if (!categories.contains(category)) {
+                categories.add(category);
+            }
+        }
+        for (Models.ReportItem item : active) {
+            String category = normalizedCategory(item.category());
+            if (!categories.contains(category)) {
+                categories.add(category);
+            }
+        }
+        List<Models.ReportCategoryMetrics> rows = new ArrayList<>();
+        for (String category : categories) {
+            List<Models.ReportItem> categoryCompleted = completed.stream()
+                    .filter(item -> Objects.equals(normalizedCategory(item.category()), category)).toList();
+            List<Models.ReportItem> categoryActive = active.stream()
+                    .filter(item -> Objects.equals(normalizedCategory(item.category()), category)).toList();
+            String label = category == null ? "未分类" : category;
+            rows.add(new Models.ReportCategoryMetrics(category, label,
+                    computeMetrics(categoryCompleted, categoryActive)));
+        }
+        rows.sort((a, b) -> {
+            boolean aUncategorized = a.category() == null;
+            boolean bUncategorized = b.category() == null;
+            if (aUncategorized != bUncategorized) {
+                return aUncategorized ? 1 : -1;
+            }
+            return compareTitle(a.categoryLabel(), b.categoryLabel(), a.categoryLabel(), b.categoryLabel());
+        });
+        return rows;
     }
 
     public Models.ReportPayload computeReport(Models.ResolvedPeriod period, String timeZone) {
@@ -147,7 +208,12 @@ public class ReportService {
             Models.ReportItem base = new Models.ReportItem(
                     itemId,
                     replayed.title() != null ? replayed.title() : "（未命名事项）",
-                    replayed.category(), replayed.status(), replayed.progress(), replayed.progressBasis(), List.of()
+                    replayed.category(), replayed.detail(), replayed.status(),
+                    replayed.progress(), replayed.progressBasis(),
+                    replayed.events().get(0).occurredOn(),
+                    "done".equals(replayed.status()) ? replayed.lastDoneEntryDate() : null,
+                    lastActiveOn(replayed.events()),
+                    List.of()
             );
             if (doneInPeriod) {
                 completed.add(reportItem(base, periodEvents));
@@ -179,31 +245,26 @@ public class ReportService {
         active.sort(itemOrder);
         excluded.sort(excludedOrder);
 
-        List<Models.ReportItem> knownItems = active.stream().filter(item -> item.progress() != null).toList();
-        List<Models.ReportItem> statedItems = knownItems.stream()
-                .filter(item -> "stated".equals(item.progressBasis())).toList();
-        List<Models.ReportItem> estimatedItems = knownItems.stream()
-                .filter(item -> "confirmed_estimate".equals(item.progressBasis())).toList();
-        int denominator = completed.size() + active.size();
-        Models.ReportMetrics metrics = new Models.ReportMetrics(
-                completed.size(),
-                active.size(),
-                denominator,
-                denominator == 0 ? null : completed.size() / (double) denominator,
-                knownItems.size(),
-                statedItems.size(),
-                estimatedItems.size(),
-                average(statedItems.stream().map(Models.ReportItem::progress).toList()),
-                average(knownItems.stream().map(Models.ReportItem::progress).toList())
-        );
+        Models.ReportMetrics metrics = computeMetrics(completed, active);
+        List<Models.ReportCategoryMetrics> categories = computeCategoryMetrics(completed, active);
         String fingerprint = fingerprint(period.kind(), start, end, timeZone, metrics, completed, active, excluded);
         return new Models.ReportPayload(
                 period.kind(), start, end, period.label(), timeZone, time.nowIso(), metrics,
-                completed, active, excluded, RULE_NOTES, fingerprint
+                completed, active, excluded, categories, RULE_NOTES, fingerprint
         );
     }
 
-    private static int compareTitle(String titleA, String titleB, String idA, String idB) {
+    private static String lastActiveOn(List<Models.ItemEvent> events) {
+        String result = null;
+        for (Models.ItemEvent event : events) {
+            if (event.activity()) {
+                result = event.occurredOn();
+            }
+        }
+        return result;
+    }
+
+    static int compareTitle(String titleA, String titleB, String idA, String idB) {
         Collator collator = Collator.getInstance(ULocale.forLanguageTag("zh-CN"));
         int compared = collator.compare(titleA, titleB);
         return compared != 0 ? compared : idA.compareTo(idB);

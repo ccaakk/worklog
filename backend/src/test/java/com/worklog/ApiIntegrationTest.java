@@ -176,7 +176,7 @@ class ApiIntegrationTest extends IntegrationTestBase {
                         .header("Authorization", bearer())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(json(patch)))
-                .andExpect(status().isNotFound());
+                .andExpect(status().isMethodNotAllowed());
         assertEquals("已有事项", ledger.resolveItem(item.id()).title());
     }
 
