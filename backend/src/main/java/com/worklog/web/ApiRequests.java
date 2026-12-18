@@ -25,6 +25,21 @@ public final class ApiRequests {
     public record FinalizeRequest(String preset, String start, String end, String expectedFingerprint) {
     }
 
+    public record ReportSkillRequest(String content) {
+    }
+
+    public record ReminderRequest(
+            String text,
+            String remindAt,
+            String repeatKind,
+            Integer repeatWeekday,
+            Integer repeatDay
+    ) {
+    }
+
+    public record SnoozeRequest(Integer minutes) {
+    }
+
     public record CreateItemRequest(
             String title,
             String category,

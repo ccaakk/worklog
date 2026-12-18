@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
 import { api, ApiError } from '../api';
 import { Modal, Icon, Spinner, useToast } from '../components/ui';
 import {
@@ -14,6 +15,7 @@ import type {
   Item,
   ItemStatus,
   Note,
+  NoteSearchHit,
   ProgressBasis,
   Proposal,
   ProposedChange,
@@ -58,6 +60,10 @@ export function CapturePage({ status, onNavigate }: PageProps) {
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [noteQuery, setNoteQuery] = useState('');
+  const [hits, setHits] = useState<NoteSearchHit[] | null>(null);
+  const [searching, setSearching] = useState(false);
+  const [searchError, setSearchError] = useState<string | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const notify = useToast();
 
@@ -83,6 +89,31 @@ export function CapturePage({ status, onNavigate }: PageProps) {
     Promise.all([refreshNotes(), refreshItems()]).finally(() => setLoading(false));
   }, [refreshNotes, refreshItems]);
 
+  useEffect(() => {
+    const query = noteQuery.trim();
+    if (!query) {
+      setHits(null);
+      setSearchError(null);
+      setSearching(false);
+      return;
+    }
+    setSearching(true);
+    const handle = window.setTimeout(() => {
+      api
+        .searchNotes(query)
+        .then((data) => {
+          setHits(data.notes);
+          setSearchError(null);
+        })
+        .catch((error) => {
+          setSearchError(errorMessage(error));
+          setHits(null);
+        })
+        .finally(() => setSearching(false));
+    }, 250);
+    return () => window.clearTimeout(handle);
+  }, [noteQuery]);
+
   const submit = async () => {
     const value = text.trim();
     if (!value || submitting) return;
@@ -106,10 +137,11 @@ export function CapturePage({ status, onNavigate }: PageProps) {
   const pendingCount = notes.filter((note) => note.proposal?.status === 'pending').length;
   const inboxCount = notes.filter(
     (note) =>
-      !note.proposal ||
-      note.proposal.status === 'organizing' ||
-      note.proposal.status === 'discarded' ||
-      note.proposal.status === 'failed',
+      !note.ignored_at &&
+      (!note.proposal ||
+        note.proposal.status === 'organizing' ||
+        note.proposal.status === 'discarded' ||
+        note.proposal.status === 'failed'),
   ).length;
 
   return (
@@ -181,13 +213,43 @@ export function CapturePage({ status, onNavigate }: PageProps) {
 
           <div className="feed-heading">
             <h2>最近记录</h2>
+            <div className="search-box note-search">
+              <input
+                value={noteQuery}
+                onChange={(event) => setNoteQuery(event.target.value)}
+                placeholder="在全部原话里找…"
+                aria-label="搜索原话"
+              />
+            </div>
             <div className="feed-counts">
               {inboxCount > 0 ? <span className="pending-count">待整理 {inboxCount}</span> : null}
               {pendingCount > 0 ? <span className="pending-count">待确认 {pendingCount}</span> : null}
             </div>
           </div>
 
-          {loading ? (
+          {noteQuery.trim() ? (
+            searching ? (
+              <div className="empty-card">
+                <Spinner label="正在翻原话" />
+              </div>
+            ) : searchError ? (
+              <div className="notice notice-error">
+                <Icon name="info" />
+                <span>{searchError}</span>
+              </div>
+            ) : hits && hits.length === 0 ? (
+              <div className="empty-card">
+                <h3>没找到提过这件事的原话</h3>
+                <p>换个更短的关键词试试，两个字也可以。</p>
+              </div>
+            ) : (
+              <div className="note-feed">
+                {(hits ?? []).map((hit) => (
+                  <SearchHitCard key={hit.id} hit={hit} query={noteQuery} />
+                ))}
+              </div>
+            )
+          ) : loading ? (
             <div className="empty-card">
               <Spinner label="正在翻记录本" />
             </div>
@@ -273,6 +335,43 @@ export function CapturePage({ status, onNavigate }: PageProps) {
   );
 }
 
+function highlightSnippet(text: string, query: string): ReactNode {
+  const needle = query.trim().toLowerCase();
+  if (!needle) return text;
+  const lower = text.toLowerCase();
+  const parts: ReactNode[] = [];
+  let from = 0;
+  let index = lower.indexOf(needle, from);
+  let key = 0;
+  while (index >= 0) {
+    if (index > from) parts.push(text.slice(from, index));
+    parts.push(<mark key={key++}>{text.slice(index, index + needle.length)}</mark>);
+    from = index + needle.length;
+    index = lower.indexOf(needle, from);
+  }
+  if (from < text.length) parts.push(text.slice(from));
+  return parts;
+}
+
+function SearchHitCard({ hit, query }: { hit: NoteSearchHit; query: string }) {
+  return (
+    <article className="note-card">
+      <header className="note-head">
+        <div className="date-stamp">
+          <span className="date-day">{hit.captured_on.slice(8, 10)}</span>
+          <span className="date-month">
+            {Number(hit.captured_on.slice(5, 7))}月 · {weekday(hit.captured_on)}
+          </span>
+        </div>
+        <div className="note-meta">
+          <span>原话 · {localDateTime(hit.captured_at)} 记下</span>
+        </div>
+      </header>
+      <blockquote className="raw-note">{highlightSnippet(hit.snippet, query)}</blockquote>
+    </article>
+  );
+}
+
 function NoteCard({
   note,
   items,
@@ -287,9 +386,32 @@ function NoteCard({
   onNavigate: PageProps['onNavigate'];
 }) {
   const proposal = note.proposal;
+  const ignored = Boolean(note.ignored_at);
+  const canIgnore = !proposal || proposal.status === 'discarded' || proposal.status === 'failed';
+  const notify = useToast();
+  const [busy, setBusy] = useState(false);
+
+  const toggleIgnored = async () => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      if (ignored) {
+        await api.unignoreNote(note.id);
+        notify('已恢复到收件箱。', 'info');
+      } else {
+        await api.ignoreNote(note.id);
+        notify('已忽略这条原话，原话仍然保留。', 'info');
+      }
+      await onChanged();
+    } catch (error) {
+      notify(errorMessage(error), 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
 
   return (
-    <article className="note-card">
+    <article className={cx('note-card', ignored && 'is-ignored')}>
       <header className="note-head">
         <div className="date-stamp">
           <span className="date-day">{note.captured_on.slice(8, 10)}</span>
@@ -298,7 +420,17 @@ function NoteCard({
           </span>
         </div>
         <div className="note-meta">
+          {ignored ? <span className="ignored-tag">已忽略</span> : null}
           <span>原话 · {localDateTime(note.captured_at)} 记下</span>
+          {ignored ? (
+            <button className="btn btn-ghost btn-sm" type="button" disabled={busy} onClick={() => void toggleIgnored()}>
+              恢复到收件箱
+            </button>
+          ) : canIgnore ? (
+            <button className="btn btn-ghost btn-sm" type="button" disabled={busy} onClick={() => void toggleIgnored()}>
+              忽略
+            </button>
+          ) : null}
         </div>
       </header>
       <blockquote className="raw-note">{note.raw_text}</blockquote>

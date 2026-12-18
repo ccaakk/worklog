@@ -31,7 +31,8 @@ public class BackupService {
             new String[]{"item_names", "id"},
             new String[]{"item_events", "id"},
             new String[]{"item_aliases", "alias_id"},
-            new String[]{"reports", "id"}
+            new String[]{"reports", "id"},
+            new String[]{"reminders", "id"}
     );
 
     private final JdbcTemplate jdbc;

@@ -26,7 +26,8 @@ public class DatabaseSchema {
               raw_text TEXT NOT NULL,
               captured_at VARCHAR(32) NOT NULL,
               captured_on CHAR(10) NOT NULL,
-              client_request_id VARCHAR(200) NULL
+              client_request_id VARCHAR(200) NULL,
+              ignored_at VARCHAR(32) NULL
             )
             """,
             """
@@ -134,6 +135,30 @@ public class DatabaseSchema {
               UNIQUE (kind, period_start, period_end, version),
               CONSTRAINT chk_reports_kind CHECK (kind IN ('weekly','monthly','custom'))
             )
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS reminders (
+              id VARCHAR(64) PRIMARY KEY,
+              text VARCHAR(500) NOT NULL,
+              remind_at VARCHAR(32) NOT NULL,
+              repeat_kind VARCHAR(16) NOT NULL DEFAULT 'none',
+              repeat_weekday INTEGER NULL,
+              repeat_day INTEGER NULL,
+              time_of_day VARCHAR(5) NOT NULL,
+              status VARCHAR(16) NOT NULL DEFAULT 'pending',
+              fired_for_at VARCHAR(32) NULL,
+              fired_at VARCHAR(32) NULL,
+              acknowledged_at VARCHAR(32) NULL,
+              snooze_until VARCHAR(32) NULL,
+              created_at VARCHAR(32) NOT NULL,
+              updated_at VARCHAR(32) NOT NULL,
+              source VARCHAR(16) NOT NULL DEFAULT 'web',
+              CONSTRAINT chk_reminders_repeat CHECK (repeat_kind IN ('none','daily','weekly','monthly')),
+              CONSTRAINT chk_reminders_status CHECK (status IN ('pending','done','cancelled')),
+              CONSTRAINT chk_reminders_source CHECK (source IN ('web','agent')),
+              CONSTRAINT chk_reminders_weekday CHECK (repeat_weekday IS NULL OR repeat_weekday BETWEEN 1 AND 7),
+              CONSTRAINT chk_reminders_day CHECK (repeat_day IS NULL OR repeat_day BETWEEN 1 AND 31)
+            )
             """
     );
 
@@ -144,7 +169,33 @@ public class DatabaseSchema {
             "CREATE INDEX IF NOT EXISTS idx_events_date ON item_events (occurred_on)",
             "CREATE INDEX IF NOT EXISTS idx_aliases_item ON item_aliases (item_id)",
             "CREATE INDEX IF NOT EXISTS idx_names_norm ON item_names (normalized_name)",
-            "CREATE INDEX IF NOT EXISTS idx_proposals_status ON proposals (status)"
+            "CREATE INDEX IF NOT EXISTS idx_proposals_status ON proposals (status)",
+            "CREATE INDEX IF NOT EXISTS idx_reminders_pending ON reminders (status, remind_at)"
+    );
+
+    // Full-text index over notes.raw_text (external-content FTS5, trigram tokenizer handles CJK substrings).
+    private static final List<String> FTS_DDL = List.of(
+            """
+            CREATE VIRTUAL TABLE IF NOT EXISTS notes_fts USING fts5(
+              raw_text, content='notes', content_rowid='rowid', tokenize='trigram'
+            )
+            """,
+            """
+            CREATE TRIGGER IF NOT EXISTS notes_ai AFTER INSERT ON notes BEGIN
+              INSERT INTO notes_fts(rowid, raw_text) VALUES (new.rowid, new.raw_text);
+            END
+            """,
+            """
+            CREATE TRIGGER IF NOT EXISTS notes_ad AFTER DELETE ON notes BEGIN
+              INSERT INTO notes_fts(notes_fts, rowid, raw_text) VALUES ('delete', old.rowid, old.raw_text);
+            END
+            """,
+            """
+            CREATE TRIGGER IF NOT EXISTS notes_au AFTER UPDATE ON notes BEGIN
+              INSERT INTO notes_fts(notes_fts, rowid, raw_text) VALUES ('delete', old.rowid, old.raw_text);
+              INSERT INTO notes_fts(rowid, raw_text) VALUES (new.rowid, new.raw_text);
+            END
+            """
     );
 
     @PostConstruct
@@ -165,6 +216,7 @@ public class DatabaseSchema {
         }
         // Additive upgrades for databases created by an older backend.
         ensureColumn("notes", "client_request_id", "VARCHAR(200) NULL");
+        ensureColumn("notes", "ignored_at", "VARCHAR(32) NULL");
         ensureColumn("items", "detail", "TEXT NULL");
         ensureColumn("proposals", "proposed_by", "VARCHAR(32) NOT NULL DEFAULT 'embedded'");
         ensureColumn("proposals", "confirmed_via", "VARCHAR(32) NULL");
@@ -172,6 +224,11 @@ public class DatabaseSchema {
         jdbc.update(
                 "UPDATE proposals SET status = 'failed', error = COALESCE(error, '上次整理被中断，可用 /worklog 重新整理') WHERE status = 'organizing'"
         );
+        for (String ddl : FTS_DDL) {
+            jdbc.execute(ddl);
+        }
+        // Triggers keep the index current at runtime; rebuild once at startup so older databases are indexed too.
+        jdbc.execute("INSERT INTO notes_fts(notes_fts) VALUES ('rebuild')");
     }
 
     private void ensureColumn(String table, String column, String definition) {

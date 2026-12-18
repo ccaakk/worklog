@@ -5,6 +5,7 @@ export type Preset = 'this_week' | 'last_week' | 'this_month' | 'last_month' | '
 export interface StatusInfo {
   timezone: string;
   today: string;
+  now: string;
   pending_notes: number;
   pending_proposals: number;
 }
@@ -60,7 +61,34 @@ export interface Note {
   captured_at: string;
   captured_on: string;
   client_request_id: string | null;
+  ignored_at: string | null;
   proposal: Proposal | null;
+}
+
+export interface NoteSearchHit {
+  id: string;
+  raw_text: string;
+  snippet: string;
+  captured_on: string;
+  captured_at: string;
+}
+
+export interface NoteSearchResult {
+  query: string;
+  notes: NoteSearchHit[];
+}
+
+export interface StaleItem extends Item {
+  last_active_on: string;
+  days_idle: number;
+  last_summary: string | null;
+  last_occurred_on: string | null;
+}
+
+export interface StaleResult {
+  days: number;
+  today: string;
+  items: StaleItem[];
 }
 
 export interface TimelineEvent {
@@ -186,4 +214,66 @@ export interface ReportRecord {
   payload: ReportPayload;
   markdown: string;
   file_path: string;
+}
+
+export type ReportSkillKind = 'daily' | 'weekly' | 'monthly';
+
+export interface ReportSkill {
+  kind: ReportSkillKind;
+  name: string;
+  path: string;
+  installed: boolean;
+  updated_at: string | null;
+  size: number | null;
+  description: string | null;
+  content: string | null;
+  default_content: string;
+}
+
+export interface ReportSkillImportResult {
+  skill: ReportSkill;
+  created: boolean;
+  renamed_from: string | null;
+}
+
+export interface ReportSkillDeleteResult {
+  skill: ReportSkill;
+  removed: boolean;
+}
+
+export interface SkillReveal {
+  path: string;
+  opened: boolean;
+}
+
+export interface SkillCatalogEntry {
+  name: string;
+  dir: string;
+  path: string;
+  description: string | null;
+  report_kind: ReportSkillKind | null;
+  worklog: boolean;
+  updated_at: string | null;
+  size: number | null;
+}
+
+export type ReminderRepeatKind = 'none' | 'daily' | 'weekly' | 'monthly';
+export type ReminderStatus = 'pending' | 'done' | 'cancelled';
+
+export interface Reminder {
+  id: string;
+  text: string;
+  remind_at: string;
+  repeat_kind: ReminderRepeatKind;
+  repeat_weekday: number | null;
+  repeat_day: number | null;
+  time_of_day: string;
+  status: ReminderStatus;
+  fired_for_at: string | null;
+  fired_at: string | null;
+  acknowledged_at: string | null;
+  snooze_until: string | null;
+  created_at: string;
+  updated_at: string;
+  source: 'web' | 'agent';
 }

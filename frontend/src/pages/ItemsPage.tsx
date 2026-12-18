@@ -27,15 +27,17 @@ import type {
   ItemStatus,
   MergePreview,
   ProgressBasis,
+  StaleItem,
   TimelineEvent,
 } from '../types';
 
-type StatusFilter = 'all' | ItemStatus;
+type StatusFilter = 'all' | ItemStatus | 'stale';
 
 const LIST_PAGE_SIZE = 100;
 
 export function ItemsPage() {
   const [items, setItems] = useState<Item[]>([]);
+  const [stale, setStale] = useState<StaleItem[]>([]);
   const [categories, setCategories] = useState<string[]>([]);
   const [today, setToday] = useState('');
   const [loading, setLoading] = useState(true);
@@ -54,6 +56,12 @@ export function ItemsPage() {
     setItems(data.items);
     setCategories(data.categories);
     setToday(data.today);
+    api
+      .stale()
+      .then((result) => setStale(result.items))
+      .catch(() => {
+        // The stale view is an extra filter; keep the main list usable if it fails.
+      });
     if (preferId) setSelectedId(preferId);
     return data.items;
   }, []);
@@ -67,10 +75,16 @@ export function ItemsPage() {
       .finally(() => setLoading(false));
   }, [loadList, notify]);
 
+  const staleMap = useMemo(() => new Map(stale.map((entry) => [entry.id, entry])), [stale]);
+
   const filtered = useMemo(() => {
     const query = search.trim().toLowerCase();
     return items.filter((item) => {
-      if (filter !== 'all' && item.status !== filter) return false;
+      if (filter === 'stale') {
+        if (!staleMap.has(item.id)) return false;
+      } else if (filter !== 'all' && item.status !== filter) {
+        return false;
+      }
       if (category !== 'all' && item.category !== category) return false;
       if (
         query &&
@@ -79,7 +93,7 @@ export function ItemsPage() {
         return false;
       return true;
     });
-  }, [items, filter, category, search]);
+  }, [items, filter, category, search, staleMap]);
 
   useEffect(() => {
     setVisibleCount(LIST_PAGE_SIZE);
@@ -168,6 +182,15 @@ export function ItemsPage() {
               {STATUS_LABEL[value]} <span>{counts[value] ?? 0}</span>
             </button>
           ))}
+          {stale.length > 0 ? (
+            <button
+              type="button"
+              className={cx('filter-chip', 'chip-stale', filter === 'stale' && 'is-active')}
+              onClick={() => setFilter('stale')}
+            >
+              好久没动 <span>{stale.length}</span>
+            </button>
+          ) : null}
         </div>
         <div className="toolbar-right">
           <div className="search-box">
@@ -245,6 +268,14 @@ export function ItemsPage() {
                       status={item.status}
                       compact
                     />
+                    {filter === 'stale' && staleMap.get(item.id) ? (
+                      <p className="stale-hint">
+                        闲置 {staleMap.get(item.id)!.days_idle} 天
+                        {staleMap.get(item.id)!.last_summary
+                          ? ` · 最近进展：${staleMap.get(item.id)!.last_summary}`
+                          : ''}
+                      </p>
+                    ) : null}
                   </button>
                 ))}
                 {filtered.length > visibleCount ? (

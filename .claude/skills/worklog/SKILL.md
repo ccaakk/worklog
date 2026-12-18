@@ -1,7 +1,7 @@
 ---
 name: worklog
-description: 记录工作原话、给已有事项补进展、整理收件箱、合并重复事项、查询某个事项做到哪了、回忆搁置很久的需求是做什么的/怎么做（需求提示卡，可结合其它分析 skill 讨论需求），以及按定稿口径回答本周/本月做了什么并定稿周报月报。当用户说“记一下/帮我记/今天做了…/这个做到…%/整理收件箱/查询某任务/某件事做到哪了/之前那个需求是干嘛的/我忘了这个需求要做什么/这周做了什么/写周报/写月报/把这两条合并”时使用。所有改动先出建议，用户明确确认后才入账。
-argument-hint: "[要记的工作 | 查询某件事 | 回忆某个需求 | 整理收件箱 | 这周做了什么 | 定稿周报 | 合并事项]"
+description: 记录工作原话、给已有事项补进展、整理收件箱、合并重复事项、查询某个事项做到哪了、按原话全文检索（我什么时候提过 xxx）、列出搁置很久没推进的事项、回忆搁置很久的需求是做什么的/怎么做（需求提示卡，可结合其它分析 skill 讨论需求）、设计并导入日报/周报/月报报告 skill（固定名称、覆盖更新）、设置/查看/取消定时提醒（到点由本机服务在桌面右下角提醒），以及按定稿口径回答本周/本月做了什么并定稿周报月报。当用户说“记一下/帮我记/今天做了…/这个做到…%/整理收件箱/查询某任务/某件事做到哪了/我什么时候提过…/原话里说过没有/有什么搁置很久的/之前那个需求是干嘛的/我忘了这个需求要做什么/这周做了什么/写周报/写月报/帮我设计一个日报 skill/导入周报 skill/改一下月报 skill/提醒我/到点提醒我/定时提醒/每天提醒我/每周提醒我/每月提醒我/我有哪些提醒/取消提醒/不用提醒了/把这两条合并”时使用。所有改动先出建议，用户明确确认后才入账。
+argument-hint: "[要记的工作 | 查询某件事 | 搜原话 | 搁置清单 | 回忆某个需求 | 整理收件箱 | 这周做了什么 | 定稿周报 | 设计导入报告 skill | 定时提醒 | 查看/取消提醒 | 合并事项]"
 ---
 
 # worklog：把工作原话记成可核对的账
@@ -107,7 +107,11 @@ wl service ensure
 
 `brief <item-id> [--limit 50]` 返回 `{item, events, total, has_more, source_notes:[{id, captured_on, raw_text, raw_text_truncated}]}`：`item.detail` 是需求说明，`events` 是最近事件，`source_notes` 是该事项关联的原始原话（创建时的原话优先，最多 6 条，每条最多 2000 字）。用于回答“这个需求是干嘛的/要怎么做”或帮用户回忆搁置需求，只读，不写入。
 
-`status` 返回 `{app, timezone, today, pending_notes, pending_proposals}`。
+`status` 返回 `{app, timezone, today, now, pending_notes, pending_proposals}`；`now` 是本地时间带时区偏移（秒级，如 `2026-12-18T09:45:12+08:00`），用于推算提醒时间。
+
+`remind --stdin` 请求：`{"text":"给王工回电话","remind_at":"2026-12-19T15:00:00+08:00","repeat_kind":"none"}`（`repeat_kind` 可选 `none | daily | weekly | monthly`；`weekly` 带 `repeat_weekday`：1=周一…7=周日；`monthly` 带 `repeat_day`：1..31）。`remind_at` 用带偏移的 ISO 时间，或 `YYYY-MM-DDTHH:mm`（按服务端时区）。返回 `{"reminder":{id, text, remind_at, repeat_kind, repeat_weekday, repeat_day, time_of_day, status, fired_for_at, fired_at, acknowledged_at, snooze_until, created_at, updated_at, source}}`；`remind_at` 是下一次触发的 UTC 时间（`time_of_day` 是本地 `HH:mm`）。
+
+`reminders [--all]` 返回 `{now, reminders:[...]}`（默认只含 `status=pending`；`--all` 含已完成/已取消）。`done-reminder <id>` / `cancel-reminder <id>` 返回 `{"reminder":{...}}`。
 
 ## 场景一：用户口述工作或要求补进展
 
@@ -150,7 +154,7 @@ wl service ensure
 1. 调 `inbox`（可加 `--limit 30`）；同时 `status` 拿 `today` 和待处理数量。
 2. 如果 `inbox.notes` 为空，检查 `pending`：有待确认建议就列出来问用户是否处理；都没有就告诉用户收件箱是空的。
 3. 对每条收件箱原话（`raw_text`）：
-   - 原话如果明显是乱码、无意义或非工作内容，不要硬编事项；向用户指出这一条难整理，可丢弃或请用户重说。
+   - 原话如果明显是乱码、无意义或非工作内容，不要硬编事项；向用户指出这一条难整理，问用户是要忽略它还是重说。用户明确说“忽略这条/这条不是工作内容”后，调 `ignore-note <note-id>`：忽略只是让这条原话不再出现在收件箱，原话保留（`raw_text` 不变，网页“最近记录”里可以看到并恢复），不算入账、不需要出建议。之后汇报待整理数量时不应再算上它。
    - 按场景一查候选、提交建议。`inbox` 里已带 `proposal` 的（例如网页显示待确认），不要重复提交。
 4. 逐条整理出建议后，**一次性把每条原话和建议卡片列给用户**（标注第 1 条、第 2 条及各自的 `proposal_id` 可简写为序号），然后等确认。用户可能说“第 1 条确认，第 2 条不要”；按上面的确认规则分别 `confirm` / `discard`。
 5. 用户确认完后调 `status` 汇报还剩多少待整理/待确认。
@@ -177,7 +181,18 @@ wl service ensure
 2. 按 `verdict` 指认（见 `references/entity-resolution.md`）：`unique_strong` 用 `suggested_item_id`；`multiple_strong` / `fuzzy_only` 把候选列给用户确认是哪条；`none` 如实说没找到，可换 2–4 个更短的关键词再查一次，不要拿 `recent` 候选或别的事项冒充。
 3. 指认到唯一事项后调 `timeline <item-id>`，据 `item` 和 `events` 回答当前状态、进度（`progress_basis=confirmed_estimate` 标“估算”）、最近进展和依据原话。查询不新建、不改动任何事项，不出建议。
    - 搜索结果会包含已放弃（`status=dropped`）的事项，回答时写明“已放弃”。如果用户说这件已放弃的事又重新开始了，按场景一先存原话、再出 `update` 建议把状态改回推进中，确认后才入账，不要擅自改。
-4. 如果用户问的是“我什么时候提过 xxx / 原话里说过没有”这类按原话全文找的问题：当前 `search` 只按事项名称（含历史名称）找事项，不检索原话全文。如实说明做不到，并请用户给出更具体的事项名或关键词再按名称找。
+4. 如果用户问的是“我什么时候提过 xxx / 原话里说过没有”这类按原话全文找的问题：调 `wl search-notes --stdin <<'JSON'` 传 `{"q":"原话里的关键词","limit":20}`（`q` 用用户原话里的关键词，别加“查一下/什么时候”之类）；返回 `{query, notes: [{id, raw_text, snippet, captured_on, captured_at}]}`。
+   - 逐条列出命中的原话：日期 `captured_on` + `snippet`（必要时可引用 `raw_text`），并带上 `id` 方便用户回查；
+   - 没命中就如实说没找到提过，可换 1–2 个更短的关键词（两个字也行，服务端会自动换匹配方式）再查一次；
+   - 这是只读检索，不新建、不修改任何事项，也不出建议；如果用户接着要更新某件事，按场景一重新走 `search` 指认事项。
+
+### 搁置清单
+
+用户问“有什么搁置很久的 / 好久没推进的 / 哪些事断了”时：
+
+1. 调 `stale [--days 14]`（`--days` 默认 14，可按用户说的天数传，如 `--days 30`；`--limit` 默认 20）；返回 `{days, today, items: [{id, title, category, status, progress, progress_basis, last_active_on, days_idle, last_summary, last_occurred_on}]}`。
+2. 按 `days_idle` 从大到小列出（服务端已排好）：标题、状态、进度（`progress_basis=confirmed_estimate` 标“估算”，为空写“未评估”）、闲置天数、最近一条进展摘要和日期。
+3. 用户想细看某一条，再按“回忆需求”的流程调 `brief <id>` 出需求提示卡；清单本身只读，不写账。
 
 ### 回忆需求 / 需求提示卡
 
@@ -224,6 +239,53 @@ wl service ensure
    ```
    自定义周期时带 `"start"`、`"end"`。成功后返回 `report`，告诉用户版本号、周期、文件路径（`file_path`，位于数据目录的 `reports/` 下；开发模式是后端 `reports/` 目录）。如果 409（预览后数据变了），重新 `report-preview`，展示变化并再次等用户确认；不要绕过指纹强行定稿。同指纹重复定稿是幂等的，返回已有版本。
 
+## 场景七：设计并导入日报 / 周报 / 月报报告 skill
+
+用户说“帮我设计一个日报/周报/月报 skill / 导入报告 skill / 改一下周报 skill / 看看报告 skill”时：
+
+1. 调 `wl report-skills`。返回 `{skills: [{kind, name, path, installed, updated_at, description, content, default_content}]}`：
+   - 三类固定对应：`daily → worklog-daily-report`、`weekly → worklog-weekly-report`、`monthly → worklog-monthly-report`。**名称固定，不能另造**——同一类永远覆盖同一个 skill 目录（`~/.claude/skills/<name>/SKILL.md`），重复导入就是更新。
+   - 已导入时 `content` 是当前的 SKILL.md 全文，未导入时可以用 `default_content` 作为默认骨架。
+2. 先问清用户想要什么（版式/分节、语气、给谁看、要不要引用原话依据），也可以直接给建议。以现有 `content` 或 `default_content` 为基础起草新的 SKILL.md：
+   - 开头必须有 `---` 包起来的 frontmatter，`name:` 用上面的固定名，`description:` 非空并写清什么时候触发这个 skill；
+   - 正文沿用 `worklog/SKILL.md` 的写法：用 `wl` 函数调记工 CLI，数字只取 `report-preview` 返回的内容（估算标“估算”、完成率为空写“不适用”），只读不写账（不调 `save-note`/`submit-proposal`/`confirm`）；
+   - 只写最终 skill 内容，不要把讨论过程、备选方案写进 md。
+3. **先把 SKILL.md 全文展示给用户确认**，用户同意后把草稿写入临时文件（如 `draft-report-skill.md`），再执行：
+   ```bash
+   wl import-report-skill weekly --file draft-report-skill.md
+   ```
+   （也可以用 `--stdin` 传 `{"content":"..."}`。）服务端会强制把 frontmatter 的 `name:` 统一成固定名，写不到别的位置。
+4. 按返回如实汇报：保存路径 `skill.path`、是新建还是覆盖（`created`）、原名是否被统一（`renamed_from`，非空时告诉用户“名称已统一为 worklog-weekly-report”）。报错（缺 frontmatter、缺 description、太长）就按错误改草稿再让用户确认，不要绕过接口手写文件。
+5. 导入只是保存 skill 文件，不改账、不生成报告；导入后用户重新打开 Claude Code 会话或直接按新 skill 的触发词使用它。
+
+## 场景八：定时提醒
+
+用户说“提醒我…/到点提醒我/明天下午三点提醒我/每天…提醒我/每周五提醒我/每月 1 号提醒我/我有哪些提醒/取消提醒/不用提醒了”时：
+
+1. 先调 `wl service ensure`，再调 `wl status`，用返回的 `now`（本地时间带时区偏移）和 `timezone` 推算具体时刻，**绝不假设“今天”是哪天、现在几点**。
+2. 把用户说的时间换算成绝对本地时间 `YYYY-MM-DDTHH:mm`，带上和 `now` 相同的偏移写成 `remind_at`（如 `2026-12-19T15:00:00+08:00`）。
+   - 时间不明确（“晚点提醒我/回头提醒我/明天上午”没说几点）先问清具体时间；说“半小时后/两小时后”按 `now` 加上对应分钟数。
+   - 算出来的时间已经过去（例如用户给的是今天早些时候）：告诉用户并请他确认新的时间，不要擅自改成明天。
+3. 判断重复规则：
+   - 只说一次 → 不传 `repeat_kind`（或不传 / `"none"`）；
+   - “每天” → `"repeat_kind":"daily"`；
+   - “每周X” → `"repeat_kind":"weekly"` + `"repeat_weekday": 1..7`（周一=1 … 周日=7）；`remind_at` 取用户指的那天的下一次（如周四说“每周三下午 3 点”→ 下周三 15:00）；
+   - “每月 N 号” → `"repeat_kind":"monthly"` + `"repeat_day": N`（1..31）；用户说“每月最后一天”就填 31，并说明“没有 31 号的月份会在当月最后一天提醒”；
+   - “工作日/隔周”这类暂不支持 → 告诉用户只支持每天/每周某天/每月某号，建议改成每天或先建单次。
+4. 创建提醒不需要走 proposal/确认（不写原话、不动事项账本），时间和内容都明确就直接建：
+   ```bash
+   wl remind --stdin <<'JSON'
+   {"text":"给王工回电话","remind_at":"2026-12-19T15:00:00+08:00"}
+   JSON
+   ```
+   返回 `{"reminder": {...}}`。
+5. 回报用户：提醒内容、本地时间（写成 `M月D日 周X HH:mm`）、重复规则（如有）和提醒 id；并说明到点时本机服务会在桌面右下角弹系统通知（网页开着时右下角还会出现提醒卡片，可以“知道了/10 分钟后/1 小时后/停止重复”）。
+6. 查看 / 取消：
+   - `wl reminders` 列出进行中的提醒（`--all` 含已完成/已取消）；回报内容、本地时间、重复规则、来源、以及是否正在响（`fired_for_at` 非空且 `acknowledged_at` 为空）。
+   - 取消或“不用提醒了”：先用 `wl reminders` 找到 id；有多条相似时列出来让用户确认是哪条，再 `wl cancel-reminder <id>`；只是想结束重复用 `wl done-reminder <id>`。
+   - 要改时间：没有编辑接口，先 `cancel-reminder` 旧的再建新的，并告诉用户。
+7. `remind` 报错（如“提醒时间已经过去，请选择更晚的时间”“每周提醒需要选择星期”）就把错误如实告诉用户并请对方给新时间，不要擅自猜一个时间重试。
+
 ## 常见边界
 
 - “今天修了个线上 bug，花了俩小时，还没弄完”——新建或更新为 `in_progress`，不写进度或给估算 20–40% 并标估算；不要因为“修了”就记完成。
@@ -234,3 +296,4 @@ wl service ensure
 - 写入后用户说“记错了”——没有直接删改接口。保存新的更正原话，用 `update` 建议修正字段（进度改回、状态 reopen 由服务端处理），重新确认；不要试图直接改数据库或绕过确认。
 - “把登录联调改名叫登录接口联调”——改名确认后“登录联调”成为该事项的历史名称；之后说“登录联调又推进了”仍会以 `alias_exact` 指认到同一件事，不需要用户改用新名字。
 - `search` 返回 `fuzzy_only` 或 `multiple_strong`——先把候选列给用户问清是哪条（或是否新建），用户认准后才出 update 建议；不要挑第一条看起来最像的就记。
+- 定时提醒（场景八）只是把提醒存进本机服务，不写原话、不动事项账本；到点由本机服务弹 Windows 托盘通知（服务没运行则不会弹），网页开着时右下角还会显示提醒卡片。改提醒时间 = 取消旧的再新建。

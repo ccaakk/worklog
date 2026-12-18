@@ -6,8 +6,12 @@ import org.springframework.stereotype.Component;
 import java.time.DayOfWeek;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
 import java.time.ZoneId;
+import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
+import java.time.temporal.ChronoUnit;
 import java.time.temporal.IsoFields;
 import java.time.temporal.WeekFields;
 import java.util.Locale;
@@ -41,6 +45,20 @@ public class TimeService {
 
     public String nowIso() {
         return formatIso(Instant.now());
+    }
+
+    public ZonedDateTime zoned(Instant instant) {
+        return instant.atZone(zone);
+    }
+
+    public Instant toInstant(LocalDateTime localDateTime) {
+        return localDateTime.atZone(zone).toInstant();
+    }
+
+    /** Local time with offset, second precision, e.g. 2026-12-18T09:45:12+08:00. */
+    public String localOffsetIso(Instant instant) {
+        return OffsetDateTime.ofInstant(instant.truncatedTo(ChronoUnit.SECONDS), zone)
+                .format(DateTimeFormatter.ISO_OFFSET_DATE_TIME);
     }
 
     public static String formatIso(Instant instant) {

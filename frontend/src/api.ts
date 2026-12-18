@@ -4,9 +4,17 @@ import type {
   ItemStatus,
   MergePreview,
   Note,
+  NoteSearchResult,
   PreviewResponse,
   Proposal,
   ReportRecord,
+  ReportSkill,
+  ReportSkillDeleteResult,
+  ReportSkillImportResult,
+  SkillCatalogEntry,
+  SkillReveal,
+  Reminder,
+  StaleResult,
   StatusInfo,
 } from './types';
 
@@ -52,11 +60,17 @@ export const api = {
     request<T>(path, { method: 'POST', body: JSON.stringify(body) }),
   patch: <T>(path: string, body: unknown) =>
     request<T>(path, { method: 'PATCH', body: JSON.stringify(body) }),
+  del: <T>(path: string) => request<T>(path, { method: 'DELETE' }),
 
   status: () => api.get<StatusInfo>('/api/status'),
 
   notes: () => api.get<{ notes: Note[] }>('/api/notes?limit=40'),
   submitNote: (text: string) => api.post<{ note: Note }>('/api/notes', { text }),
+  searchNotes: (q: string) =>
+    api.get<NoteSearchResult>(`/api/notes/search?q=${encodeURIComponent(q)}`),
+  ignoreNote: (id: string) => api.post<{ note: Note }>(`/api/notes/${id}/ignore`),
+  unignoreNote: (id: string) => api.post<{ note: Note }>(`/api/notes/${id}/unignore`),
+  stale: () => api.get<StaleResult>('/api/stale'),
   confirmProposal: (id: string, changes: unknown[]) =>
     api.post<{ proposal: Proposal }>(`/api/proposals/${id}/confirm`, { changes }),
   discardProposal: (id: string) =>
@@ -88,6 +102,28 @@ export const api = {
     end?: string;
     expected_fingerprint: string;
   }) => api.post<{ report: ReportRecord }>('/api/reports/finalize', input),
+
+  reportSkills: () => api.get<{ skills: ReportSkill[] }>('/api/report-skills'),
+  importReportSkill: (kind: string, content: string) =>
+    api.post<ReportSkillImportResult>(`/api/report-skills/${kind}`, { content }),
+  deleteReportSkill: (kind: string) =>
+    api.del<ReportSkillDeleteResult>(`/api/report-skills/${encodeURIComponent(kind)}`),
+  revealReportSkill: (kind: string) =>
+    api.post<SkillReveal>(`/api/report-skills/${encodeURIComponent(kind)}/reveal`),
+  allSkills: () => api.get<{ dir: string; skills: SkillCatalogEntry[] }>('/api/skills'),
+  revealSkill: (dir: string) =>
+    api.post<SkillReveal>(`/api/skills/${encodeURIComponent(dir)}/reveal`),
+
+  reminders: (all = false) =>
+    api.get<{ now: string; reminders: Reminder[] }>(`/api/reminders${all ? '?all=1' : ''}`),
+  dueReminders: () => api.get<{ reminders: Reminder[] }>('/api/reminders/due'),
+  createReminder: (input: Record<string, unknown>) =>
+    api.post<{ reminder: Reminder }>('/api/reminders', input),
+  ackReminder: (id: string) => api.post<{ reminder: Reminder }>(`/api/reminders/${id}/ack`),
+  snoozeReminder: (id: string, minutes: number) =>
+    api.post<{ reminder: Reminder }>(`/api/reminders/${id}/snooze`, { minutes }),
+  doneReminder: (id: string) => api.post<{ reminder: Reminder }>(`/api/reminders/${id}/done`),
+  cancelReminder: (id: string) => api.post<{ reminder: Reminder }>(`/api/reminders/${id}/cancel`),
 };
 
 export type ManualItemInput = {

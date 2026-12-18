@@ -282,6 +282,107 @@ test('ensureService: refused -> starts once, waits for ready and returns Java pi
   assert.deepEqual(result, { state: 'started', url: BASE, pid: 5555 });
 });
 
+test('ensureService: live worklog.jar pid with refused probe waits instead of spawning', async (t) => {
+  const { service, paths } = setupService(t);
+  writePidFile(paths, { pid: 38384 });
+  const { nowFn, sleepFn } = fakeClock();
+  let starterCalls = 0;
+  const result = await ensureService({
+    baseUrl: BASE,
+    service,
+    waitMs: 500,
+    pollMs: 10,
+    probeFn: seqProbe(REFUSED, REFUSED, READY),
+    starterFn: async () => {
+      starterCalls += 1;
+    },
+    isAliveFn: (pid) => pid === 38384,
+    verifyFn: () => `java.exe -jar ${paths.jar}`,
+    nowFn,
+    sleepFn,
+  });
+  assert.equal(starterCalls, 0);
+  assert.deepEqual(result, { state: 'already_running', url: BASE, pid: 38384 });
+  assert.equal(fs.existsSync(paths.pidFile), true);
+});
+
+test('ensureService: booting instance that never becomes ready times out without a second spawn', async (t) => {
+  const { service, paths } = setupService(t);
+  writePidFile(paths, { pid: 38384 });
+  const { nowFn, sleepFn } = fakeClock();
+  let starterCalls = 0;
+  const result = await ensureService({
+    baseUrl: BASE,
+    service,
+    waitMs: 30,
+    pollMs: 10,
+    probeFn: seqProbe(REFUSED),
+    starterFn: async () => {
+      starterCalls += 1;
+    },
+    isAliveFn: (pid) => pid === 38384,
+    verifyFn: () => `java.exe -jar ${paths.jar}`,
+    nowFn,
+    sleepFn,
+  });
+  assert.equal(starterCalls, 0);
+  assert.equal(result.state, 'failed');
+  assert.equal(result.code, 'timeout');
+});
+
+test('ensureService: stale pid file is cleaned and service starts once', async (t) => {
+  const { service, paths } = setupService(t);
+  writePidFile(paths, { pid: 18136 });
+  const { nowFn, sleepFn } = fakeClock();
+  let starterCalls = 0;
+  let spawned = false;
+  const result = await ensureService({
+    baseUrl: BASE,
+    service,
+    waitMs: 500,
+    pollMs: 10,
+    probeFn: seqProbe(REFUSED, REFUSED, READY),
+    starterFn: async (starterPaths) => {
+      starterCalls += 1;
+      spawned = true;
+      writePidFile(starterPaths, { pid: 9001 });
+    },
+    isAliveFn: (pid) => spawned && pid === 9001,
+    nowFn,
+    sleepFn,
+  });
+  assert.equal(starterCalls, 1);
+  assert.deepEqual(result, { state: 'started', url: BASE, pid: 9001 });
+});
+
+test('ensureService: concurrent starts spawn only one JVM', async (t) => {
+  const { service, paths } = setupService(t);
+  let starterCalls = 0;
+  let ready = false;
+  const probeFn = async () => (ready ? READY : REFUSED);
+  const starterFn = async (starterPaths) => {
+    starterCalls += 1;
+    writePidFile(starterPaths, { pid: 6001 });
+    setTimeout(() => {
+      ready = true;
+    }, 80);
+  };
+  const base = {
+    baseUrl: BASE,
+    service,
+    probeFn,
+    starterFn,
+    isAliveFn: (pid) => pid === 6001 || pid === process.pid,
+    verifyFn: () => `java.exe -jar ${paths.jar}`,
+    waitMs: 3000,
+    pollMs: 10,
+  };
+  const [a, b] = await Promise.all([ensureService(base), ensureService({ ...base })]);
+  assert.equal(starterCalls, 1);
+  assert.deepEqual(a, { state: 'started', url: BASE, pid: 6001 });
+  assert.deepEqual(b, { state: 'already_running', url: BASE, pid: 6001 });
+});
+
 test('ensureService: starter throwing yields spawn_failed with log tail', async (t) => {
   const { service, paths } = setupService(t);
   fs.writeFileSync(paths.bootLogFile, 'boom line\n', 'utf8');
@@ -440,14 +541,16 @@ test('stopService: unmanaged mode is a no-op', async () => {
 
 test('stopService: missing/dead/foreign pid file is cleaned without killing', async (t) => {
   const { service, paths } = setupService(t);
-  let killed = [];
+  const killed = [];
   const killFn = (pid) => killed.push(pid);
+  const findPidsFn = () => [];
 
-  assert.equal((await stopService({ service, killFn })).state, 'not_running');
+  assert.equal((await stopService({ service, killFn, findPidsFn })).state, 'not_running');
 
   writePidFile(paths, { pid: 111 });
-  const dead = await stopService({ service, killFn, isAliveFn: () => false });
+  const dead = await stopService({ service, killFn, findPidsFn, isAliveFn: () => false });
   assert.equal(dead.state, 'not_running');
+  assert.match(dead.detail, /已退出/);
   assert.equal(fs.existsSync(paths.pidFile), false);
   assert.deepEqual(killed, []);
 
@@ -455,6 +558,7 @@ test('stopService: missing/dead/foreign pid file is cleaned without killing', as
   const foreign = await stopService({
     service,
     killFn,
+    findPidsFn,
     isAliveFn: () => true,
     verifyFn: () => '"C:\\Program Files\\nodejs\\node.exe" server.js',
   });
@@ -467,10 +571,11 @@ test('stopService: missing/dead/foreign pid file is cleaned without killing', as
 test('stopService: refuses to kill when process identity cannot be verified', async (t) => {
   const { service, paths } = setupService(t);
   writePidFile(paths, { pid: 333 });
-  let killed = [];
+  const killed = [];
   const result = await stopService({
     service,
     killFn: (pid) => killed.push(pid),
+    findPidsFn: () => [],
     isAliveFn: () => true,
     verifyFn: () => {
       throw new Error('powershell missing');
@@ -492,6 +597,7 @@ test('stopService: verified worklog.jar process is killed and pid file removed',
     service,
     isAliveFn: () => alive,
     verifyFn: (pid) => `"C:\\Apps\\worklog\\runtime\\jre\\bin\\java.exe" -jar C:\\Apps\\worklog\\worklog.jar`,
+    findPidsFn: () => [],
     killFn: (pid) => {
       killed.push(pid);
       alive = false;
@@ -514,6 +620,7 @@ test('stopService: process that ignores kill ends as still_running and keeps pid
     service,
     isAliveFn: () => true,
     verifyFn: () => 'java -jar worklog.jar',
+    findPidsFn: () => [],
     killFn: (pid) => killed.push(pid),
     sleepFn,
     nowFn,
@@ -523,4 +630,76 @@ test('stopService: process that ignores kill ends as still_running and keeps pid
   assert.equal(result.state, 'failed');
   assert.equal(result.code, 'still_running');
   assert.equal(fs.existsSync(paths.pidFile), true);
+});
+
+test('stopService: missing pid file falls back to discovering worklog.jar processes', async (t) => {
+  const { service, paths } = setupService(t);
+  let alive = true;
+  const killed = [];
+  const { nowFn, sleepFn } = fakeClock();
+  const result = await stopService({
+    service,
+    isAliveFn: (pid) => alive && pid === 38384,
+    verifyFn: (pid) => `"D:\\worklog\\worklog\\runtime\\jre\\bin\\java.exe" -jar D:\\worklog\\worklog\\worklog.jar`,
+    findPidsFn: () => [38384, 0, 38384],
+    killFn: (pid) => {
+      killed.push(pid);
+      alive = false;
+    },
+    sleepFn,
+    nowFn,
+  });
+  assert.deepEqual(killed, [38384]);
+  assert.deepEqual(result, { state: 'stopped', pid: 38384 });
+  assert.equal(fs.existsSync(paths.pidFile), false);
+});
+
+test('stopService: discovered foreign processes are skipped, verify errors refuse to kill', async (t) => {
+  const { service } = setupService(t);
+  const killed = [];
+  const skipped = await stopService({
+    service,
+    isAliveFn: () => true,
+    verifyFn: () => '"C:\\other\\java.exe" -jar something-else.jar',
+    findPidsFn: () => [7777],
+    killFn: (pid) => killed.push(pid),
+  });
+  assert.equal(skipped.state, 'not_running');
+  assert.deepEqual(killed, []);
+
+  const refused = await stopService({
+    service,
+    isAliveFn: () => true,
+    verifyFn: () => {
+      throw new Error('powershell missing');
+    },
+    findPidsFn: () => [7778],
+    killFn: (pid) => killed.push(pid),
+  });
+  assert.equal(refused.state, 'failed');
+  assert.equal(refused.code, 'cannot_verify');
+  assert.deepEqual(killed, []);
+});
+
+test('stopService: stale pid file is cleaned but discovery still stops the live instance', async (t) => {
+  const { service, paths } = setupService(t);
+  writePidFile(paths, { pid: 18136 });
+  let alive = true;
+  const killed = [];
+  const { nowFn, sleepFn } = fakeClock();
+  const result = await stopService({
+    service,
+    isAliveFn: (pid) => alive && pid === 38384,
+    verifyFn: (pid) => (pid === 38384 ? 'java.exe -jar D:\\worklog\\worklog\\worklog.jar' : ''),
+    findPidsFn: () => [38384],
+    killFn: (pid) => {
+      killed.push(pid);
+      alive = false;
+    },
+    sleepFn,
+    nowFn,
+  });
+  assert.deepEqual(killed, [38384]);
+  assert.deepEqual(result, { state: 'stopped', pid: 38384 });
+  assert.equal(fs.existsSync(paths.pidFile), false);
 });

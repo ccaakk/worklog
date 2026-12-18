@@ -6,6 +6,7 @@ import com.worklog.domain.LedgerService;
 import com.worklog.domain.Models;
 import com.worklog.domain.ProposalService;
 import com.worklog.domain.ProposalValidator;
+import com.worklog.domain.ReminderService;
 import com.worklog.domain.ReportService;
 import com.worklog.domain.TimeService;
 import org.junit.jupiter.api.BeforeEach;
@@ -35,6 +36,8 @@ public abstract class IntegrationTestBase {
     @Autowired
     protected ReportService reports;
     @Autowired
+    protected ReminderService reminders;
+    @Autowired
     protected TimeService time;
     @Autowired
     protected AgentTokenProvider tokens;
@@ -49,7 +52,7 @@ public abstract class IntegrationTestBase {
     void cleanDatabase() {
         clock = 0;
         for (String table : new String[]{"reports", "item_names", "item_aliases", "item_events", "items",
-                "proposal_changes", "proposals", "notes"}) {
+                "proposal_changes", "proposals", "notes", "reminders"}) {
             jdbc.execute("DELETE FROM " + table);
         }
         jdbc.execute("DELETE FROM sqlite_sequence");

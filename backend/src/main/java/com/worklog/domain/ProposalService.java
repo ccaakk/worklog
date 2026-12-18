@@ -41,7 +41,8 @@ public class ProposalService {
     }
 
     private record NoteRow(
-            String id, String rawText, String capturedAt, String capturedOn, String clientRequestId
+            String id, String rawText, String capturedAt, String capturedOn, String clientRequestId,
+            String ignoredAt
     ) {
     }
 
@@ -84,9 +85,7 @@ public class ProposalService {
         if (note == null) {
             throw new NotFoundException("记录不存在");
         }
-        ProposalRow proposal = latestProposalRow(id);
-        return new Models.NoteView(note.id(), note.rawText(), note.capturedAt(), note.capturedOn(),
-                note.clientRequestId(), proposal == null ? null : proposalView(proposal));
+        return noteView(note);
     }
 
     public List<Models.NoteView> listNotes(int requestedLimit) {
@@ -96,15 +95,14 @@ public class ProposalService {
         );
         List<Models.NoteView> result = new ArrayList<>();
         for (NoteRow note : notes) {
-            ProposalRow proposal = latestProposalRow(note.id());
-            result.add(new Models.NoteView(note.id(), note.rawText(), note.capturedAt(), note.capturedOn(),
-                    note.clientRequestId(), proposal == null ? null : proposalView(proposal)));
+            result.add(noteView(note));
         }
         return result;
     }
 
     /**
-     * Notes that still need the agent: no proposal, or the latest attempt was discarded/failed.
+     * Notes that still need the agent: no proposal, or the latest attempt was discarded/failed,
+     * and the user has not ignored the note from the inbox.
      */
     public List<Models.NoteView> listInbox(int requestedLimit) {
         int limit = Math.max(1, Math.min(requestedLimit, 100));
@@ -114,16 +112,14 @@ public class ProposalService {
                 LEFT JOIN proposals p ON p.id = (
                   SELECT p2.id FROM proposals p2 WHERE p2.note_id = n.id ORDER BY p2.attempt DESC LIMIT 1
                 )
-                WHERE p.id IS NULL OR p.status IN ('discarded', 'failed')
+                WHERE n.ignored_at IS NULL AND (p.id IS NULL OR p.status IN ('discarded', 'failed'))
                 ORDER BY n.captured_at DESC LIMIT ?
                 """,
                 this::mapNote, limit
         );
         List<Models.NoteView> result = new ArrayList<>();
         for (NoteRow note : notes) {
-            ProposalRow proposal = latestProposalRow(note.id());
-            result.add(new Models.NoteView(note.id(), note.rawText(), note.capturedAt(), note.capturedOn(),
-                    note.clientRequestId(), proposal == null ? null : proposalView(proposal)));
+            result.add(noteView(note));
         }
         return result;
     }
@@ -146,9 +142,7 @@ public class ProposalService {
         );
         List<Models.NoteView> result = new ArrayList<>();
         for (NoteRow note : notes) {
-            ProposalRow proposal = latestProposalRow(note.id());
-            result.add(new Models.NoteView(note.id(), note.rawText(), note.capturedAt(), note.capturedOn(),
-                    note.clientRequestId(), proposal == null ? null : proposalView(proposal)));
+            result.add(noteView(note));
         }
         return result;
     }
@@ -160,11 +154,99 @@ public class ProposalService {
                 LEFT JOIN proposals p ON p.id = (
                   SELECT p2.id FROM proposals p2 WHERE p2.note_id = n.id ORDER BY p2.attempt DESC LIMIT 1
                 )
-                WHERE p.id IS NULL OR p.status IN ('discarded', 'failed')
+                WHERE n.ignored_at IS NULL AND (p.id IS NULL OR p.status IN ('discarded', 'failed'))
                 """,
                 Integer.class
         );
         return count == null ? 0 : count;
+    }
+
+    /**
+     * Full-text search over raw notes. Queries of 3+ characters use the FTS5 trigram index;
+     * shorter queries (which trigrams cannot match) fall back to a LIKE scan.
+     */
+    public Models.NoteSearchResult searchNotes(String query, int requestedLimit) {
+        String q = query == null ? "" : query.trim();
+        if (q.isEmpty()) {
+            throw new DomainException("先输入关键词");
+        }
+        if (q.length() > 200) {
+            q = q.substring(0, 200);
+        }
+        int limit = Math.max(1, Math.min(requestedLimit, 50));
+        List<NoteRow> notes;
+        if (q.length() >= 3) {
+            String match = "\"" + q.replace("\"", "\"\"") + "\"";
+            notes = jdbc.query(
+                    """
+                    SELECT n.* FROM notes_fts JOIN notes n ON n.rowid = notes_fts.rowid
+                    WHERE notes_fts MATCH ?
+                    ORDER BY bm25(notes_fts) LIMIT ?
+                    """,
+                    this::mapNote, match, limit
+            );
+        } else {
+            String escaped = q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
+            notes = jdbc.query(
+                    "SELECT * FROM notes WHERE raw_text LIKE ? ESCAPE '\\' ORDER BY captured_at DESC LIMIT ?",
+                    this::mapNote, "%" + escaped + "%", limit
+            );
+        }
+        List<Models.NoteHit> hits = new ArrayList<>();
+        for (NoteRow note : notes) {
+            hits.add(new Models.NoteHit(note.id(), note.rawText(), snippetOf(note.rawText(), q),
+                    note.capturedOn(), note.capturedAt()));
+        }
+        return new Models.NoteSearchResult(q, hits);
+    }
+
+    private static String snippetOf(String text, String query) {
+        int index = text.toLowerCase(java.util.Locale.ROOT).indexOf(query.toLowerCase(java.util.Locale.ROOT));
+        if (index < 0) {
+            return text.length() > 120 ? text.substring(0, 120) + "…" : text;
+        }
+        int start = Math.max(0, index - 60);
+        int end = Math.min(text.length(), index + query.length() + 60);
+        return (start > 0 ? "…" : "") + text.substring(start, end) + (end < text.length() ? "…" : "");
+    }
+
+    /**
+     * Hides an unprocessed note from the inbox without deleting anything. Notes that still have a
+     * pending or already-applied proposal are ledger history and cannot be ignored.
+     */
+    @Transactional
+    public Models.NoteView ignoreNote(String noteId) {
+        NoteRow note = findNote(noteId);
+        if (note == null) {
+            throw new NotFoundException("记录不存在");
+        }
+        ProposalRow latest = latestProposalRow(noteId);
+        if (latest != null && (latest.status().equals("pending") || latest.status().equals("applied")
+                || latest.status().equals("partially_applied"))) {
+            throw new ConflictException("这条原话已有待确认或已入账的建议，不能忽略");
+        }
+        if (note.ignoredAt() == null) {
+            jdbc.update("UPDATE notes SET ignored_at = ? WHERE id = ?", time.nowIso(), noteId);
+        }
+        return getNote(noteId);
+    }
+
+    @Transactional
+    public Models.NoteView unignoreNote(String noteId) {
+        NoteRow note = findNote(noteId);
+        if (note == null) {
+            throw new NotFoundException("记录不存在");
+        }
+        if (note.ignoredAt() != null) {
+            jdbc.update("UPDATE notes SET ignored_at = NULL WHERE id = ?", noteId);
+        }
+        return getNote(noteId);
+    }
+
+    private Models.NoteView noteView(NoteRow note) {
+        ProposalRow proposal = latestProposalRow(note.id());
+        return new Models.NoteView(note.id(), note.rawText(), note.capturedAt(), note.capturedOn(),
+                note.clientRequestId(), note.ignoredAt(), proposal == null ? null : proposalView(proposal));
     }
 
     public int countPendingProposals() {
@@ -505,7 +587,7 @@ public class ProposalService {
 
     private NoteRow mapNote(ResultSet rs, int rowNum) throws SQLException {
         return new NoteRow(rs.getString("id"), rs.getString("raw_text"), rs.getString("captured_at"),
-                rs.getString("captured_on"), rs.getString("client_request_id"));
+                rs.getString("captured_on"), rs.getString("client_request_id"), rs.getString("ignored_at"));
     }
 
     private ProposalRow mapProposal(ResultSet rs, int rowNum) throws SQLException {

@@ -231,6 +231,10 @@ const help = `worklog CLI（只访问本机代理接口）
   note <note-id>
   save-note --stdin <<'JSON'  JSON: {"text":"原话","client_request_id":"可选"}
   search --stdin <<'JSON'     JSON: {"q":"关键词","limit":12}
+  search-notes --stdin <<'JSON'  JSON: {"q":"关键词","limit":20}（原话全文检索）
+  stale [--days 14] [--limit 20]（搁置清单：很久没推进的事项）
+  ignore-note <note-id>
+  unignore-note <note-id>
   timeline <item-id> [--limit 100] [--before <event-id>]
   brief <item-id> [--limit 50]（需求提示卡：事项+说明+最近事件+来源原话）
   submit-proposal <note-id> --stdin <<'JSON'  JSON: {"summary":"...","changes":[...]}
@@ -242,6 +246,12 @@ const help = `worklog CLI（只访问本机代理接口）
   merge <source-id> <target-id> [--date YYYY-MM-DD]
   report-preview [--preset this_week|last_week|this_month|last_month|custom] [--start YYYY-MM-DD --end YYYY-MM-DD]
   report-finalize --stdin <<'JSON'  JSON: {"preset":"this_week","start":"...","end":"...","expected_fingerprint":"..."}
+  report-skills（查看日报/周报/月报报告 skill 的导入状态与默认骨架）
+  import-report-skill <daily|weekly|monthly> --file <md 文件>（或用 --stdin 传 {"content":"..."}）
+  remind --stdin <<'JSON'        JSON: {"text":"提醒内容","remind_at":"2026-12-19T15:00:00+08:00","repeat_kind":"none|daily|weekly|monthly","repeat_weekday":1..7,"repeat_day":1..31}
+  reminders [--all]（待提醒列表；--all 含已完成/已取消）
+  done-reminder <reminder-id>（完成/结束提醒）
+  cancel-reminder <reminder-id>（取消提醒）
 `;
 
 async function main() {
@@ -345,6 +355,46 @@ async function main() {
       const params = new URLSearchParams({ q });
       if (limit) params.set('limit', String(limit));
       process.stdout.write(JSON.stringify(await request('GET', `/api/agent/items/search?${params}`)) + '\n');
+      return;
+    }
+    case 'search-notes': {
+      let q = typeof flags.query === 'string' ? flags.query : '';
+      let limit = flags.limit;
+      if (flags.stdin || typeof flags.file === 'string') {
+        const body = readJsonBody(flags, '检索 JSON');
+        q = typeof body.q === 'string' ? body.q : q;
+        limit = body.limit ?? limit;
+      }
+      if (!q) throw new CliError('search-notes 需要 q 或 --query', 2);
+      const params = new URLSearchParams({ q });
+      if (limit) params.set('limit', String(limit));
+      process.stdout.write(JSON.stringify(await request('GET', `/api/agent/notes/search?${params}`)) + '\n');
+      return;
+    }
+    case 'stale': {
+      const params = new URLSearchParams();
+      if (flags.days) params.set('days', String(flags.days));
+      if (flags.limit) params.set('limit', String(flags.limit));
+      const query = params.toString();
+      process.stdout.write(
+        JSON.stringify(await request('GET', `/api/agent/stale${query ? `?${query}` : ''}`)) + '\n',
+      );
+      return;
+    }
+    case 'ignore-note': {
+      const id = positional[1];
+      if (!id) throw new CliError('用法：ignore-note <note-id>', 2);
+      process.stdout.write(
+        JSON.stringify(await request('POST', `/api/agent/notes/${enc(id)}/ignore`, {})) + '\n',
+      );
+      return;
+    }
+    case 'unignore-note': {
+      const id = positional[1];
+      if (!id) throw new CliError('用法：unignore-note <note-id>', 2);
+      process.stdout.write(
+        JSON.stringify(await request('POST', `/api/agent/notes/${enc(id)}/unignore`, {})) + '\n',
+      );
       return;
     }
     case 'timeline': {
@@ -504,6 +554,65 @@ async function main() {
       }
       process.stdout.write(
         JSON.stringify(await request('POST', '/api/agent/reports/finalize', body)) + '\n',
+      );
+      return;
+    }
+    case 'report-skills': {
+      process.stdout.write(JSON.stringify(await request('GET', '/api/agent/report-skills')) + '\n');
+      return;
+    }
+    case 'import-report-skill': {
+      const kind = positional[1];
+      if (!kind) throw new CliError('用法：import-report-skill <daily|weekly|monthly> --file <md 文件>', 2);
+      let content;
+      if (typeof flags.file === 'string') {
+        try {
+          content = fs.readFileSync(flags.file, 'utf8');
+        } catch (error) {
+          throw new CliError(`无法读取 md 文件：${error instanceof Error ? error.message : String(error)}`, 2);
+        }
+      } else if (flags.stdin) {
+        const body = readJsonBody(flags, '导入 JSON');
+        content = typeof body.content === 'string' ? body.content : '';
+      }
+      if (typeof content !== 'string' || !content.trim()) {
+        throw new CliError('import-report-skill 需要 --file <md 文件> 或 --stdin 传 {"content":"..."}', 2);
+      }
+      process.stdout.write(
+        JSON.stringify(await request('POST', `/api/agent/report-skills/${enc(kind)}`, { content })) + '\n',
+      );
+      return;
+    }
+    case 'remind': {
+      const body = readJsonBody(flags, '提醒 JSON');
+      const text = typeof body.text === 'string' ? body.text.trim() : '';
+      const remindAt = typeof body.remind_at === 'string' ? body.remind_at.trim() : '';
+      if (!text || !remindAt) {
+        throw new CliError('remind 需要 JSON 里的 text 和 remind_at（如 2026-12-19T15:00:00+08:00）', 2);
+      }
+      const payload = { text, remind_at: remindAt };
+      if (typeof body.repeat_kind === 'string' && body.repeat_kind.trim()) {
+        payload.repeat_kind = body.repeat_kind.trim();
+      }
+      if (body.repeat_weekday != null) payload.repeat_weekday = body.repeat_weekday;
+      if (body.repeat_day != null) payload.repeat_day = body.repeat_day;
+      process.stdout.write(JSON.stringify(await request('POST', '/api/agent/reminders', payload)) + '\n');
+      return;
+    }
+    case 'reminders': {
+      const all = flags.all === true || flags.all === '1' || flags.all === 'true';
+      process.stdout.write(
+        JSON.stringify(await request('GET', `/api/agent/reminders${all ? '?all=1' : ''}`)) + '\n',
+      );
+      return;
+    }
+    case 'done-reminder':
+    case 'cancel-reminder': {
+      const id = positional[1];
+      if (!id) throw new CliError(`用法：${command} <reminder-id>`, 2);
+      const action = command === 'done-reminder' ? 'done' : 'cancel';
+      process.stdout.write(
+        JSON.stringify(await request('POST', `/api/agent/reminders/${enc(id)}/${action}`, {})) + '\n',
       );
       return;
     }

@@ -11,7 +11,7 @@ import { createPortal } from 'react-dom';
 import { basisLabel, cx, STATUS_LABEL } from '../lib';
 import type { ItemStatus, ProgressBasis } from '../types';
 
-type IconName =
+export type IconName =
   | 'pen'
   | 'list'
   | 'chart'
@@ -26,7 +26,8 @@ type IconName =
   | 'refresh'
   | 'database'
   | 'info'
-  | 'chevron';
+  | 'chevron'
+  | 'bell';
 
 export function Icon({ name, size = 18 }: { name: IconName; size?: number }) {
   const common = {
@@ -137,6 +138,14 @@ export function Icon({ name, size = 18 }: { name: IconName; size?: number }) {
       return (
         <svg {...common}>
           <path d="m8 10 4 4 4-4" />
+        </svg>
+      );
+    case 'bell':
+      return (
+        <svg {...common}>
+          <path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 1.5h-15L6 16Z" />
+          <path d="M10 20a2 2 0 0 0 4 0" />
+          <path d="M12 4V3" />
         </svg>
       );
   }

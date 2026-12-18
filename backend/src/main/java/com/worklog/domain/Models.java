@@ -127,7 +127,92 @@ public final class Models {
             String capturedAt,
             String capturedOn,
             String clientRequestId,
+            String ignoredAt,
             ProposalView proposal
+    ) {
+    }
+
+    public record NoteHit(
+            String id,
+            String rawText,
+            String snippet,
+            String capturedOn,
+            String capturedAt
+    ) {
+    }
+
+    public record NoteSearchResult(
+            String query,
+            List<NoteHit> notes
+    ) {
+    }
+
+    public record StaleItem(
+            String id,
+            String title,
+            String category,
+            String detail,
+            String status,
+            Integer progress,
+            String progressBasis,
+            String createdAt,
+            String updatedAt,
+            String mergedInto,
+            String lastActiveOn,
+            int daysIdle,
+            String lastSummary,
+            String lastOccurredOn
+    ) {
+    }
+
+    public record StaleResult(
+            int days,
+            String today,
+            List<StaleItem> items
+    ) {
+    }
+
+    public record ReportSkillView(
+            String kind,
+            String name,
+            String path,
+            boolean installed,
+            String updatedAt,
+            Long size,
+            String description,
+            String content,
+            String defaultContent
+    ) {
+    }
+
+    public record ReportSkillImport(
+            ReportSkillView skill,
+            boolean created,
+            String renamedFrom
+    ) {
+    }
+
+    public record ReportSkillDelete(
+            ReportSkillView skill,
+            boolean removed
+    ) {
+    }
+
+    public record SkillReveal(
+            String path,
+            boolean opened
+    ) {
+    }
+
+    public record SkillCatalogEntry(
+            String name,
+            String dir,
+            String path,
+            String description,
+            String reportKind,
+            boolean worklog,
+            String updatedAt,
+            Long size
     ) {
     }
 
@@ -314,6 +399,34 @@ public final class Models {
             Item target,
             MergeResulting resulting,
             int movedEvents
+    ) {
+    }
+
+    public record ReminderView(
+            String id,
+            String text,
+            String remindAt,
+            String repeatKind,
+            Integer repeatWeekday,
+            Integer repeatDay,
+            String timeOfDay,
+            String status,
+            String firedForAt,
+            String firedAt,
+            String acknowledgedAt,
+            String snoozeUntil,
+            String createdAt,
+            String updatedAt,
+            String source
+    ) {
+    }
+
+    public record ReminderInput(
+            String text,
+            String remindAt,
+            String repeatKind,
+            Integer repeatWeekday,
+            Integer repeatDay
     ) {
     }
 }

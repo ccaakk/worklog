@@ -12,6 +12,28 @@ public class WorklogProperties {
     private String tokenFile = "";
     private String timezone = "";
     private String dbPath = "";
+    private String skillsDir = "";
+    private Skills skills = new Skills();
+
+    public static class Skills {
+        private boolean revealEnabled = true;
+
+        public boolean isRevealEnabled() {
+            return revealEnabled;
+        }
+
+        public void setRevealEnabled(boolean revealEnabled) {
+            this.revealEnabled = revealEnabled;
+        }
+    }
+
+    public Skills getSkills() {
+        return skills;
+    }
+
+    public void setSkills(Skills skills) {
+        this.skills = skills;
+    }
 
     public String getDataDir() {
         return dataDir;
@@ -85,6 +107,22 @@ public class WorklogProperties {
             return Path.of(dbPath).toAbsolutePath().normalize();
         }
         return dataDirPath().resolve("worklog.db");
+    }
+
+    public String getSkillsDir() {
+        return skillsDir;
+    }
+
+    public void setSkillsDir(String skillsDir) {
+        this.skillsDir = skillsDir;
+    }
+
+    /** User-level Claude Code skills directory where imported report skills are written. */
+    public Path skillsDirPath() {
+        if (skillsDir != null && !skillsDir.isBlank()) {
+            return Path.of(skillsDir).toAbsolutePath().normalize();
+        }
+        return Path.of(System.getProperty("user.home"), ".claude", "skills").toAbsolutePath().normalize();
     }
 
     public String effectiveTimeZone() {

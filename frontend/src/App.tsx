@@ -1,23 +1,27 @@
 import { useEffect, useState } from 'react';
 import { api } from './api';
+import { ReminderPopups } from './components/ReminderPopups';
 import { Icon, Spinner, ToastProvider } from './components/ui';
+import type { IconName } from './components/ui';
 import { cx, errorMessage } from './lib';
 import { CapturePage } from './pages/CapturePage';
 import { ItemsPage } from './pages/ItemsPage';
+import { RemindersPage } from './pages/RemindersPage';
 import { ReportsPage } from './pages/ReportsPage';
 import type { StatusInfo } from './types';
 
-type Tab = 'capture' | 'items' | 'reports';
+type Tab = 'capture' | 'items' | 'reports' | 'reminders';
 
-const TABS: Array<{ value: Tab; label: string; icon: 'pen' | 'list' | 'chart'; hint: string }> = [
+const TABS: Array<{ value: Tab; label: string; icon: IconName; hint: string }> = [
   { value: 'capture', label: '记一笔', icon: 'pen', hint: '把刚发生的事说出来' },
   { value: 'items', label: '事项', icon: 'list', hint: '看进展，补记录' },
   { value: 'reports', label: '报告', icon: 'chart', hint: '周报、月报和依据' },
+  { value: 'reminders', label: '提醒', icon: 'bell', hint: '到点提醒，别错过' },
 ];
 
 function tabFromHash(): Tab {
   const value = window.location.hash.replace('#', '');
-  return value === 'items' || value === 'reports' ? value : 'capture';
+  return value === 'items' || value === 'reports' || value === 'reminders' ? value : 'capture';
 }
 
 export default function App() {
@@ -152,6 +156,8 @@ export default function App() {
             <ItemsPage key="items" />
           ) : tab === 'reports' ? (
             <ReportsPage key="reports" status={status} />
+          ) : tab === 'reminders' ? (
+            <RemindersPage key="reminders" />
           ) : (
             <CapturePage key="capture" status={status} onNavigate={navigate} />
           )}
@@ -171,6 +177,7 @@ export default function App() {
           ))}
         </nav>
       </div>
+      <ReminderPopups />
     </ToastProvider>
   );
 }

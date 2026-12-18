@@ -902,8 +902,9 @@ code {
 
 .feed-heading {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
+  gap: 12px;
   margin: 32px 2px 14px;
 }
 
@@ -964,8 +965,29 @@ code {
 
 .note-meta {
   margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
   font-size: 11px;
   color: var(--faint);
+}
+
+.note-card.is-ignored {
+  opacity: 0.62;
+}
+
+.ignored-tag {
+  padding: 1px 8px;
+  border-radius: 99px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+  background: var(--surface-soft);
+  border: 1px solid var(--line);
+}
+
+.note-search input {
+  width: 200px;
 }
 
 .raw-note {
@@ -977,6 +999,21 @@ code {
   color: var(--ink);
   white-space: pre-wrap;
   word-break: break-word;
+}
+
+.raw-note mark {
+  padding: 0 2px;
+  border-radius: 3px;
+  color: inherit;
+  background: var(--accent-soft);
+}
+
+.stale-hint {
+  margin-top: 6px;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--muted);
+  text-align: left;
 }
 
 .organizing {
@@ -3311,4 +3348,387 @@ code {
   font-size: 11px;
   font-weight: 600;
   color: #6b7c70;
+}
+
+.report-skills-panel {
+  margin-top: 40px;
+  padding-top: 28px;
+  border-top: 1px solid var(--line);
+}
+
+.report-skills-head {
+  margin-bottom: 16px;
+}
+
+.report-skills-head h2 {
+  margin-top: 4px;
+  font-family: var(--font-serif);
+  font-size: 21px;
+  font-weight: 600;
+}
+
+.report-skills-head .lede {
+  max-width: 720px;
+  margin-top: 8px;
+}
+
+.report-skill-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.report-skill-tab {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  font-size: 12.5px;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.report-skill-tab code {
+  font-size: 11px;
+  color: var(--faint);
+}
+
+.report-skill-tab.is-active {
+  color: var(--ink);
+  border-color: var(--accent);
+  box-shadow: var(--shadow-soft);
+}
+
+.report-skill-label {
+  font-weight: 600;
+}
+
+.report-skill-state {
+  padding: 1px 7px;
+  border: 1px solid var(--line);
+  border-radius: 99px;
+  font-size: 11px;
+  background: var(--surface-soft);
+}
+
+.report-skill-state.is-installed {
+  color: var(--accent);
+  font-weight: 600;
+  background: var(--accent-soft);
+  border-color: transparent;
+}
+
+.report-skill-editor {
+  margin-top: 14px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+  box-shadow: var(--shadow-soft);
+}
+
+.report-skill-meta {
+  margin-bottom: 10px;
+  font-size: 12px;
+  color: var(--muted);
+  word-break: break-all;
+}
+
+.report-skill-editor textarea {
+  width: 100%;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--ink);
+  background: var(--paper);
+  resize: vertical;
+}
+
+.report-skill-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.report-skill-file {
+  position: relative;
+  overflow: hidden;
+}
+
+.report-skill-file input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.report-skill-note {
+  margin-left: auto;
+  font-size: 11.5px;
+  color: var(--faint);
+}
+
+.skill-catalog {
+  margin-top: 14px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+  box-shadow: var(--shadow-soft);
+}
+
+.skill-catalog-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+  font-size: 12px;
+  color: var(--muted);
+  word-break: break-all;
+}
+
+.skill-catalog-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.skill-catalog-item {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--paper);
+}
+
+.skill-catalog-main {
+  min-width: 0;
+  flex: 1;
+}
+
+.skill-catalog-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.skill-catalog-title code {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.skill-tag {
+  padding: 1px 7px;
+  border: 1px solid var(--line);
+  border-radius: 99px;
+  font-size: 11px;
+  color: var(--muted);
+  background: var(--surface-soft);
+}
+
+.skill-tag.is-report {
+  color: var(--accent);
+  font-weight: 600;
+  background: var(--accent-soft);
+  border-color: transparent;
+}
+
+.skill-tag.is-worklog {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.skill-catalog-desc {
+  margin-top: 4px;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--ink-soft);
+}
+
+.skill-catalog-meta {
+  display: block;
+  margin-top: 4px;
+  font-size: 11.5px;
+  color: var(--faint);
+  word-break: break-all;
+}
+
+.skill-catalog-item > .btn {
+  flex: none;
+  white-space: nowrap;
+}
+
+/* Reminders */
+
+.reminder-tabs {
+  display: flex;
+  gap: 8px;
+  margin: 0 0 16px;
+}
+
+.reminder-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.reminder-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 13px 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: var(--shadow-soft);
+}
+
+.reminder-row.is-finished {
+  background: rgba(255, 253, 248, 0.55);
+  box-shadow: none;
+}
+
+.reminder-row-icon {
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.reminder-row.is-finished .reminder-row-icon {
+  color: var(--muted);
+  background: var(--surface-soft);
+}
+
+.reminder-row-main {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.reminder-row-text {
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--ink);
+  word-break: break-word;
+}
+
+.reminder-row-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.reminder-row-actions {
+  display: flex;
+  flex: 0 0 auto;
+  gap: 4px;
+}
+
+.reminder-popups {
+  position: fixed;
+  right: 20px;
+  bottom: 20px;
+  z-index: 150;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: min(360px, calc(100vw - 32px));
+  max-height: calc(100vh - 120px);
+  overflow-y: auto;
+}
+
+.reminder-popup {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--accent);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: 0 14px 38px rgba(25, 30, 24, 0.22);
+  animation: toast-in 0.22s ease both;
+}
+
+.reminder-popup-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--accent);
+}
+
+.reminder-popup-icon {
+  display: grid;
+  place-items: center;
+}
+
+.reminder-popup-kicker {
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.reminder-popup-text {
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--ink);
+  word-break: break-word;
+}
+
+.reminder-popup-meta {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.reminder-popup-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+@media (max-width: 980px) {
+  .reminder-popups {
+    right: 16px;
+    bottom: 82px;
+  }
+}
+
+@media (max-width: 720px) {
+  .reminder-row {
+    flex-wrap: wrap;
+  }
+
+  .reminder-row-actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
 }

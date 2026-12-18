@@ -1,4 +1,4 @@
-import type { ItemStatus, ProgressBasis, TimelineEvent } from './types';
+import type { ItemStatus, ProgressBasis, Reminder, TimelineEvent } from './types';
 
 export const STATUS_LABEL: Record<ItemStatus, string> = {
   planned: '计划中',
@@ -110,6 +110,73 @@ export function eventChangeLabels(event: TimelineEvent): string[] {
     labels.push(patch.detail === null ? '需求说明已清空' : '需求说明已更新');
   }
   return labels;
+}
+
+export function pad2(n: number): string {
+  return String(n).padStart(2, '0');
+}
+
+export function toLocalInput(date: Date): string {
+  return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}T${pad2(date.getHours())}:${pad2(date.getMinutes())}`;
+}
+
+export function nextRoundHourInput(now: Date = new Date()): string {
+  const next = new Date(now);
+  next.setMinutes(0, 0, 0);
+  next.setHours(next.getHours() + 1);
+  return toLocalInput(next);
+}
+
+export function localInputToIso(value: string): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(value);
+  if (!match) return '';
+  const [, y, m, d, hh, mm] = match;
+  const date = new Date(Number(y), Number(m) - 1, Number(d), Number(hh), Number(mm), 0, 0);
+  if (Number.isNaN(date.getTime())) return '';
+  return date.toISOString();
+}
+
+export const WEEKDAY_LABELS = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
+
+/** Monday = 1 ... Sunday = 7, matching the backend repeat_weekday convention. */
+export function weekdayFromInput(value: string): number {
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(value);
+  if (!match) return 1;
+  const day = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3])).getDay();
+  return day === 0 ? 7 : day;
+}
+
+export function dayOfMonthFromInput(value: string): number {
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(value);
+  return match ? Number(match[3]) : 1;
+}
+
+export function reminderWhenLabel(iso: string, now: Date = new Date()): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  const startOfDay = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const diffDays = Math.round((startOfDay(d) - startOfDay(now)) / 86400000);
+  const time = `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+  if (diffDays === 0) return `今天 ${time}`;
+  if (diffDays === 1) return `明天 ${time}`;
+  if (diffDays === -1) return `昨天 ${time}`;
+  const sameYear = d.getFullYear() === now.getFullYear();
+  return `${sameYear ? '' : `${d.getFullYear()}年`}${d.getMonth() + 1}月${d.getDate()}日 ${time}`;
+}
+
+export function repeatLabel(
+  reminder: Pick<Reminder, 'repeat_kind' | 'repeat_weekday' | 'repeat_day' | 'time_of_day'>,
+): string {
+  switch (reminder.repeat_kind) {
+    case 'daily':
+      return `每天 ${reminder.time_of_day}`;
+    case 'weekly':
+      return `每${WEEKDAY_LABELS[(reminder.repeat_weekday ?? 1) - 1] ?? '周一'} ${reminder.time_of_day}`;
+    case 'monthly':
+      return `每月 ${reminder.repeat_day ?? 1} 日 ${reminder.time_of_day}`;
+    default:
+      return '不重复';
+  }
 }
 
 export function errorMessage(error: unknown): string {

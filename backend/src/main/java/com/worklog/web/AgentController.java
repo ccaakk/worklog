@@ -5,7 +5,9 @@ import com.worklog.domain.LedgerService;
 import com.worklog.domain.Models;
 import com.worklog.domain.ProposalService;
 import com.worklog.domain.ProposalValidator;
+import com.worklog.domain.ReminderService;
 import com.worklog.domain.ReportService;
+import com.worklog.domain.ReportSkillService;
 import com.worklog.domain.TimeService;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -17,6 +19,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.time.Instant;
 import java.util.Map;
 
 @RestController
@@ -26,14 +29,19 @@ public class AgentController {
     private final ProposalService proposals;
     private final ProposalValidator validator;
     private final ReportService reports;
+    private final ReportSkillService reportSkills;
+    private final ReminderService reminders;
     private final TimeService time;
 
     public AgentController(LedgerService ledger, ProposalService proposals, ProposalValidator validator,
-                           ReportService reports, TimeService time) {
+                           ReportService reports, ReportSkillService reportSkills, ReminderService reminders,
+                           TimeService time) {
         this.ledger = ledger;
         this.proposals = proposals;
         this.validator = validator;
         this.reports = reports;
+        this.reportSkills = reportSkills;
+        this.reminders = reminders;
         this.time = time;
     }
 
@@ -56,6 +64,29 @@ public class AgentController {
     @GetMapping("/notes/{id}")
     public Map<String, Object> getNote(@PathVariable String id) {
         return ApiMaps.of("note", proposals.getNote(id));
+    }
+
+    @GetMapping("/notes/search")
+    public Models.NoteSearchResult searchNotes(@RequestParam(name = "q", required = false) String query,
+                                               @RequestParam(name = "limit", required = false) String limit) {
+        return proposals.searchNotes(query, WebController.parseLimit(limit, 20));
+    }
+
+    @PostMapping("/notes/{id}/ignore")
+    public Map<String, Object> ignoreNote(@PathVariable String id) {
+        return ApiMaps.of("note", proposals.ignoreNote(id));
+    }
+
+    @PostMapping("/notes/{id}/unignore")
+    public Map<String, Object> unignoreNote(@PathVariable String id) {
+        return ApiMaps.of("note", proposals.unignoreNote(id));
+    }
+
+    @GetMapping("/stale")
+    public Models.StaleResult staleItems(@RequestParam(name = "days", required = false) String days,
+                                         @RequestParam(name = "limit", required = false) String limit) {
+        int parsedLimit = Math.max(1, Math.min(WebController.parseLimit(limit, 20), 50));
+        return ledger.listStaleItems(WebController.parseDays(days), parsedLimit, time.today());
     }
 
     @GetMapping("/items/search")
@@ -133,6 +164,60 @@ public class AgentController {
         }
         Models.ReportRecord report = reports.finalizeReport(period, time.timeZone(), body.expectedFingerprint());
         return ResponseEntity.status(HttpStatus.CREATED).body(ApiMaps.of("report", report));
+    }
+
+    @GetMapping("/report-skills")
+    public Map<String, Object> listReportSkills() {
+        return ApiMaps.of("skills", reportSkills.list());
+    }
+
+    @PostMapping("/report-skills/{kind}")
+    public Map<String, Object> importReportSkill(@PathVariable String kind,
+                                                 @RequestBody ApiRequests.ReportSkillRequest body) {
+        Models.ReportSkillImport result = reportSkills.importSkill(kind, body == null ? null : body.content());
+        return ApiMaps.of("skill", result.skill(), "created", result.created(), "renamed_from", result.renamedFrom());
+    }
+
+    @GetMapping("/reminders")
+    public Map<String, Object> listReminders(@RequestParam(name = "all", required = false) String all) {
+        boolean includeArchived = "1".equals(all) || "true".equalsIgnoreCase(all);
+        return ApiMaps.of(
+                "now", time.localOffsetIso(Instant.now()),
+                "reminders", reminders.list(includeArchived)
+        );
+    }
+
+    @GetMapping("/reminders/due")
+    public Map<String, Object> dueReminders() {
+        return ApiMaps.of("reminders", reminders.due());
+    }
+
+    @PostMapping("/reminders")
+    public ResponseEntity<Map<String, Object>> createReminder(@RequestBody ApiRequests.ReminderRequest body) {
+        Models.ReminderView reminder = reminders.create(WebController.toReminderInput(body), Instant.now(), "agent");
+        return ResponseEntity.status(HttpStatus.CREATED).body(ApiMaps.of("reminder", reminder));
+    }
+
+    @PostMapping("/reminders/{id}/ack")
+    public Map<String, Object> ackReminder(@PathVariable String id) {
+        return ApiMaps.of("reminder", reminders.ack(id, Instant.now()));
+    }
+
+    @PostMapping("/reminders/{id}/snooze")
+    public Map<String, Object> snoozeReminder(@PathVariable String id,
+                                              @RequestBody ApiRequests.SnoozeRequest body) {
+        int minutes = body == null || body.minutes() == null ? 0 : body.minutes();
+        return ApiMaps.of("reminder", reminders.snooze(id, minutes, Instant.now()));
+    }
+
+    @PostMapping("/reminders/{id}/done")
+    public Map<String, Object> doneReminder(@PathVariable String id) {
+        return ApiMaps.of("reminder", reminders.done(id, Instant.now()));
+    }
+
+    @PostMapping("/reminders/{id}/cancel")
+    public Map<String, Object> cancelReminder(@PathVariable String id) {
+        return ApiMaps.of("reminder", reminders.cancel(id, Instant.now()));
     }
 
     private Models.ResolvedPeriod resolvePeriod(String preset, String start, String end) {

@@ -140,6 +140,7 @@ node scripts/install-worklog-skill.mjs --install-dir "D:\Apps\worklog" [--data-r
 3. **确认才入账**：CC 在对话里展示「动哪件事、改前改后、日期、逐字依据、是否估算」，等用户下一条明确回复后才调用确认。也可以回到网页在建议卡上逐项确认/修改/丢弃；网页确认记为 `confirmed_via=web`，CC 里确认记为 `claude-code`。同一条建议只能处理一次。
 4. **规则**：用户明确说的百分比才标 `stated`；CC 估计的进度必须标「估算」，确认后仍是 `confirmed_estimate`；100% 不等于完成；没提进度就留空；未来计划请到网页「事项」页手工新建为「计划中」。
 5. **报告**：`/worklog 本周做了什么` 和网页「报告」页都读取服务端按确认事件还原的预览。定稿后冻结为版本（v1、v2…）并写入 `backend/reports/` Markdown；之后再补记只会生成修订版，不改旧版。
+6. **定时提醒**：网页「提醒」页或 Claude Code 里说“明天下午 3 点提醒我给王工回电话”都能新建提醒（支持不重复 / 每天 / 每周某天 / 每月某号）。到点时本机服务在桌面右下角弹系统通知（网页没开也会提醒）；网页开着时右下角还会出现提醒卡片，可以“知道了 / 10 分钟后 / 1 小时后 / 停止重复”。服务没运行期间错过的提醒，下次启动只补响一次。
 
 CLI 也可单独调用。优先用安装时生成的包装脚本（Git Bash；仓库模式没有包装脚本时用 `node` 直接跑 `.mjs`）：
 
@@ -151,6 +152,11 @@ wl inbox --limit 30
 wl search --stdin <<'JSON'
 {"q":"支付 回调","limit":12}
 JSON
+wl search-notes --stdin <<'JSON'
+{"q":"支付回调","limit":20}
+JSON
+wl stale --days 14
+wl ignore-note <note-id>
 wl save-note --stdin <<'JSON'
 {"text":"今天把支付回调的签名校验补完了，进度 60%"}
 JSON
@@ -159,15 +165,23 @@ wl submit-proposal <note-id> --stdin <<'JSON'
 JSON
 wl confirm <proposal-id> --all
 wl report-preview --preset this_week
+wl report-skills
+wl import-report-skill weekly --file draft-report-skill.md
+wl remind --stdin <<'JSON'
+{"text":"给王工回电话","remind_at":"2026-12-19T15:00:00+08:00"}
+JSON
+wl reminders
+wl done-reminder <reminder-id>
+wl cancel-reminder <reminder-id>
 ```
 
 中文一律用 UTF-8 的标准输入（heredoc）或 `--file` 传入，避免 Windows 命令行代码页问题。完整命令：`wl help`。
 
 `service` 子命令：
 
-- `service ensure [--wait 45000]`：先探测 `GET <base_url>/api/status`（要求 `app === "worklog-agent"`）；只有连接被拒绝（`ECONNREFUSED`）才用内置 JRE 拉起托管服务并轮询到就绪；返回 `already_running | started | unmanaged | failed`，失败带 `hint`、`log_tail`。200 但无标记、超时、端口被占都不会启动第二个进程。
+- `service ensure [--wait 45000]`：先探测 `GET <base_url>/api/status`（要求 `app === "worklog-agent"`）；只有连接被拒绝（`ECONNREFUSED`）才用内置 JRE 拉起托管服务并轮询到就绪；返回 `already_running | started | unmanaged | failed`，失败带 `hint`、`log_tail`。200 但无标记、超时、端口被占都不会启动第二个进程。启动期间用 `<data_dir>/worklog.start.lock` 串行化并发 `ensure`；若 pid 文件指向存活的 `worklog.jar` 进程（仍在启动中），只等它就绪，不再删除 pid 文件或拉起第二个 JVM。
 - `service status`：`running | stopped | degraded | port_conflict | stale_service`。
-- `service stop`：按 `<data_root>/data/worklog.pid` 找到进程，用 PowerShell `Get-CimInstance Win32_Process` 确认命令行含 `worklog.jar` 后才终止并清理 pid 文件。
+- `service stop`：按 `<data_root>/data/worklog.pid` 找到进程，用 PowerShell `Get-CimInstance Win32_Process` 确认命令行含 `worklog.jar` 后才终止并清理 pid 文件；pid 文件缺失或过期时，按命令行匹配本安装目录的 `worklog.jar` 兜底查找并停止仍在运行的实例。
 - 托管模式下普通命令若首次请求立即 `ECONNREFUSED`，会自动 `ensure`、重读 token 并重试一次；超时等不确定错误不自动重试（避免 `confirm`/`submit-proposal` 等重复入账）。
 
 ## Windows 安装包（分发给他人）
@@ -195,19 +209,22 @@ node scripts/build-installer.mjs
 
 ## 接口与信任边界
 
-- **浏览器接口 `/api/...`**：保存原话；建议的确认/丢弃；事项手动新建、补记、重开、合并预览/合并；报告预览/定稿/下载；数据库备份与 JSON 导出。**没有**「让服务端自己整理」的接口，也没有重试整理接口。
-- **代理接口 `/api/agent/...`**：保存原话（支持 `client_request_id` 幂等）、列收件箱/待确认、搜候选、看时间线、提交/确认/丢弃建议、合并预览/合并、报告预览/定稿。全部要 `Authorization: Bearer <token>`（token 来自 `backend/data/agent-token`；安装版在 `<data_root>/data/agent-token`；常量时间比较）。**不提供直接改事项字段、改状态或删事项的代理入口。**
+- **浏览器接口 `/api/...`**：保存原话；原话全文检索 `GET /api/notes/search?q=`；忽略/恢复收件箱原话 `POST /api/notes/{id}/ignore|unignore`；建议的确认/丢弃；事项手动新建、补记、重开、合并预览/合并；搁置清单 `GET /api/stale?days=14`（只读聚合）；报告预览/定稿/下载；报告 skill 列表与导入 `GET /api/report-skills`、`POST /api/report-skills/{daily|weekly|monthly}`；提醒列表/待弹卡片 `GET /api/reminders?all=1`、`GET /api/reminders/due`，新建 `POST /api/reminders`，处理 `POST /api/reminders/{id}/ack|snooze|done|cancel`；数据库备份与 JSON 导出。**没有**「让服务端自己整理」的接口，也没有重试整理接口。
+- **代理接口 `/api/agent/...`**：保存原话（支持 `client_request_id` 幂等）、列收件箱/待确认、搜候选、看时间线、原话全文检索 `GET /api/agent/notes/search?q=`、忽略/恢复原话 `POST /api/agent/notes/{id}/ignore|unignore`、搁置清单 `GET /api/agent/stale?days=14`、报告 skill 列表与导入 `GET /api/agent/report-skills`、`POST /api/agent/report-skills/{daily|weekly|monthly}`、提醒 `GET/POST /api/agent/reminders` 与 `/api/agent/reminders/{id}/ack|snooze|done|cancel`、提交/确认/丢弃建议、合并预览/合并、报告预览/定稿。全部要 `Authorization: Bearer <token>`（token 来自 `backend/data/agent-token`；安装版在 `<data_root>/data/agent-token`；常量时间比较）。**不提供直接改事项字段、改状态或删事项的代理入口。**
+- **定时提醒**：提醒单独存在 `reminders` 表，新建/处理提醒不写原话、不动事项账本（`source` 只记录来自 `web` 还是 `agent` 用于页面标签）。`remind_at` 是下一次触发的 UTC 时间；`time_of_day` 是创建时按配置时区取的本地 `HH:mm`，重复规则（每天 / 每周某天 1=周一…7=周日 / 每月某号，超出当月天数按月末）按它计算下一次；一次性提醒时间已过去会被拒绝，重复提醒的请求时间已过去会自动顺延到下一次。后端每 5 秒轮询到期提醒，标记 `fired_for_at` 后用 `java.awt.SystemTray` 托盘气泡弹系统通知（启动时在 `WorklogApplication.main` 里设置 `java.awt.headless=false`，无托盘/无桌面会话时自动跳过，不影响服务）；网页每 5 秒轮询 `GET /api/reminders/due` 在右下角显示持久卡片，服务停机期间错过的重复提醒只响一次并跳到未来的下一次。`snooze` 只写 `snooze_until`、不改 `remind_at`，所以“稍后提醒”不会打乱重复计划。`GET /api/status` 额外返回 `now`（本地时间带偏移 ISO，供 CC 推算提醒时间）。
+- **报告 skill 导入**：日报 / 周报 / 月报各对应一个固定名称的 Claude Code skill——`worklog-daily-report`、`worklog-weekly-report`、`worklog-monthly-report`，写入 `<skills-dir>/<固定名>/SKILL.md`（默认 `~/.claude/skills`，可用 `WORKLOG_SKILLS_DIR` 改）。导入内容必须有 `---` 包起来的 frontmatter 和非空 `description`（≤ 64KB）；服务端会把 `name:` 统一成固定名并覆盖同一个 `SKILL.md`（只覆盖这个文件，不删目录里的其他文件），所以同一类重复导入不会生成新 skill。未导入时接口返回每类的默认骨架 `default_content`。网页「报告」页底部可直接编辑/上传 md 导入，Claude Code 里则由 `/worklog` 设计好 md 后调用 `wl import-report-skill` 保存。
 - **本机访问限制**：服务只绑定 `127.0.0.1`；`HostHeaderFilter` 只接受 `127.0.0.1`、`localhost`、`[::1]`（不限端口，兼容 Vite 代理），其余 Host 一律 403，防止 DNS rebinding。`GET /api/status` 返回 `"app":"worklog-agent"`，供 CLI 确认端口上跑的是本服务而不是别的程序。
 - 报告指纹兼容旧版 Node 实现：相同已经确认的事实、周期和时区算出相同指纹；旧的已定稿报告不会被误判为过期。
 
 ## 数据、备份与恢复
 
-- **SQLite 单文件库**：默认 `data/worklog.db`（开发模式 `backend/data/worklog.db`，安装版 `%USERPROFILE%\.worklog\data\worklog.db`），WAL 模式 + `foreign_keys=on` + 10s `busy_timeout`。表：`notes / proposals / proposal_changes / items / item_events / item_aliases / item_names / reports`。事件表 `item_events` 只追加；事项表和报告投影由事件重放/生成。建表与增量升级在 `DatabaseSchema` 启动时幂等执行。
+- **SQLite 单文件库**：默认 `data/worklog.db`（开发模式 `backend/data/worklog.db`，安装版 `%USERPROFILE%\.worklog\data\worklog.db`），WAL 模式 + `foreign_keys=on` + 10s `busy_timeout`。表：`notes / proposals / proposal_changes / items / item_events / item_aliases / item_names / reports / reminders`。`notes` 有可空的 `ignored_at`（收件箱「忽略」后不再出现在待整理里，原话保留）；`notes_fts` 是 `notes.raw_text` 的 FTS5 外部内容虚表（trigram 分词，触发器与 `notes` 同步，启动时 `rebuild` 一次），不参与 JSON 导出。`reminders` 存提醒的文本、下次触发 `remind_at`（UTC）、重复规则（`repeat_kind` / `repeat_weekday` / `repeat_day` / 本地 `time_of_day`）、状态（`pending / done / cancelled`）、已弹出的是哪一次（`fired_for_at`）、是否待确认（`acknowledged_at`）和稍后提醒时间（`snooze_until`）；两种备份都包含它。事件表 `item_events` 只追加；事项表和报告投影由事件重放/生成。建表与增量升级在 `DatabaseSchema` 启动时幂等执行（旧库启动时会自动补建 `reminders` 表）。
 - **网页侧栏下载**：
   - 「数据库备份」→ `GET /api/backup/database`，服务端用 `VACUUM INTO` 生成一致性快照，下载 `worklog-<时间>.sqlite`；
   - 「导出全部 JSON」→ `GET /api/backup/json`，按表导出可读 JSON。
 - **恢复**：先停止服务，把备份文件覆盖回 `worklog.db`（同时删除同目录的 `worklog.db-wal`、`worklog.db-shm`），再重新启动。
 - **报告文件**：开发模式在 `backend/reports/<weekly|monthly>/<期间>.md`；安装版在 `%USERPROFILE%\.worklog\reports\<weekly|monthly>\<期间>.md`。修订版带 `-v2` 等后缀，数据库同时存相对路径、内容、指纹和 Markdown。
+- **报告 skill 文件**：导入的日报/周报/月报 skill 写到 `~/.claude/skills/worklog-{daily,weekly,monthly}-report/SKILL.md`（可通过 `WORKLOG_SKILLS_DIR` 改），不属于记工数据目录，卸载记工时不会删除它们，可手工删除。
 - **安装版数据目录**：`%USERPROFILE%\.worklog\` 下另有 `config.json`（CLI/launcher 指针）、`worklog.env`（端口与运行配置）、`data\worklog.log`、`data\worklog-boot.log`、`data\worklog.pid`、`data\backups\`。CLI 启动 Java 时会注入绝对路径 `WORKLOG_DATA_DIR`、`WORKLOG_REPORT_DIR`、`WORKLOG_BACKUP_DIR`，`WORKLOG_DB_PATH` 默认取 `${WORKLOG_DATA_DIR}/worklog.db`，因此不依赖工作目录。
 
 ## 测试
@@ -217,7 +234,7 @@ cd backend
 JAVA_HOME=/c/Users/admin/.jdks/ms-21.0.12.1 ./mvnw test
 ```
 
-测试使用独立的 SQLite 文件 `backend/target/test-data/worklog.db`（`backend/src/test/resources/application.yml`），不需要安装任何数据库；每个用例前清空表，不会动 `backend/data/worklog.db` 里的数据。共 55 个用例，覆盖：账本重放、合并、建议校验/部分确认/幂等、事项名称规范化/历史名称与指认 `verdict`、查询流程、时间线游标分页、报告的周期边界/完成定义/排除项/平均口径/合并去重/定稿与修订/指纹冲突、token 鉴权、status 的 `app` 标记、Host 头过滤、代理无直接事项写入口、网页/CC 确认渠道、备份导出。
+测试使用独立的 SQLite 文件 `backend/target/test-data/worklog.db`（`backend/src/test/resources/application.yml`），不需要安装任何数据库；每个用例前清空表，不会动 `backend/data/worklog.db` 里的数据。测试配置里 `worklog.reminders.enabled: false` 关闭提醒调度线程和托盘通知，提醒触发用显式时刻直接调服务验证。共 93 个用例，覆盖：账本重放、合并、建议校验/部分确认/幂等、事项名称规范化/历史名称与指认 `verdict`、查询流程、原话全文检索（FTS 中文短语、短词 LIKE 回退、通配符转义、鉴权与 limit）、旧库升级（补 `ignored_at` 列并重建 FTS 索引及触发器同步、补建 `reminders` 表）、搁置清单（闲置天数/排序/非活动事件排除/状态排除）、收件箱忽略与恢复（计数/冲突/鉴权）、报告 skill 导入（固定名称统一/覆盖更新/默认骨架/内容校验/鉴权）、定时提醒（输入校验与时区换算、一次性/每天/每周/每月触发与顺延、每月 31 日按月末截断、停机错过只响一次并跳到未来、稍后提醒不改重复计划且跨月不跳期、ack/done/cancel 状态与冲突、网页/代理接口与鉴权、`status.now`、备份导出包含 reminders）、时间线游标分页、报告的周期边界/完成定义/排除项/平均口径/合并去重/定稿与修订/指纹冲突、token 鉴权、status 的 `app` 标记、Host 头过滤、代理无直接事项写入口、网页/CC 确认渠道、备份导出。
 
 CLI、服务管理与安装注册测试（Node 20+，使用临时目录和假探针，不需要启动后端）：
 
@@ -238,9 +255,12 @@ node --test tests/cli/*.test.mjs
 | `WORKLOG_REPORT_DIR` | `./reports` | 定稿 Markdown 目录 |
 | `WORKLOG_BACKUP_DIR` | `./data/backups` | 备份/导出临时目录 |
 | `WORKLOG_TOKEN_FILE` | `backend/data/agent-token` | 代理 token 文件 |
+| `WORKLOG_SKILLS_DIR` | `${user.home}/.claude/skills` | 报告 skill 的固定名目录写入位置（`worklog-daily-report` 等） |
 | `WORKLOG_API_URL` | `http://127.0.0.1:8787` | 仅前端 Vite 代理读取 |
 
 CLI 另外支持 `WORKLOG_CONFIG`（默认 `~/.worklog/config.json`）、`WORKLOG_AGENT_URL`、`WORKLOG_TOKEN_FILE`、`WORKLOG_TOKEN`。
+
+托盘通知需要非 headless 的 AWT：Spring Boot 在读取 `application.yml` 之前就会把 `java.awt.headless` 置为 `true`，所以由 `WorklogApplication.main` 在启动前设置 `java.awt.headless=false`（`application.yml` 里的 `spring.main.headless: false` 仅作说明保留），轮询间隔在 `ReminderScheduler`（5 秒）；`worklog.reminders.enabled` 仅用于测试配置关闭调度器与托盘（默认开启，不需要手工设置）。Windows 通知受系统“通知/专注助手”设置影响，标题可能显示为 Java 程序；通知发不出去时不影响提醒落库和网页卡片。
 
 安装版把这些配置写在 `<data_root>\worklog.env`（`KEY=VALUE`，值取第一个 `=` 后的全部内容并 trim，不支持引号或变量展开）：`WORKLOG_PORT`、`WORKLOG_TZ`。`_run` 启动 Java 时会移除继承的 `WORKLOG_*`/`LOGGING_*` 环境变量，只用 env 文件、`install_dir`/`data_root` 推导出的绝对目录和 `LOGGING_FILE_NAME`，避免终端里的同名环境变量污染托管服务。`config.json` 的 `service.install_dir` / `service.data_root` 指向实际目录，`base_url` 的端口必须与 `WORKLOG_PORT` 一致，否则 `ensure` 直接报 `port_mismatch` 并提示修复/重新配置。
 

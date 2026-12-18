@@ -179,6 +179,77 @@ export function defaultVerifyCommandLine(pid) {
   return (result.stdout || '').trim();
 }
 
+export function isWorklogCommandLine(commandLine) {
+  return String(commandLine || '').toLowerCase().includes('worklog.jar');
+}
+
+/**
+ * Find java processes running this install's worklog.jar (fallback when the pid file is missing
+ * or stale). Matching happens inside PowerShell and only PIDs are printed, so non-ASCII install
+ * paths survive the console codepage.
+ */
+export function findServicePids(paths) {
+  if (process.platform !== 'win32') return [];
+  const escapedJar = paths.jar.replace(/'/g, "''");
+  const script =
+    `$jar = '${escapedJar}'.Replace([char]92, '/').ToLower(); ` +
+    "Get-CimInstance Win32_Process -Filter \"Name = 'java.exe'\" | " +
+    "Where-Object { $_.CommandLine -and $_.CommandLine.Replace([char]92, '/').ToLower().Contains($jar) } | " +
+    'ForEach-Object { $_.ProcessId }';
+  const result = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], {
+    encoding: 'utf8',
+    windowsHide: true,
+    timeout: 10000,
+  });
+  if (result.error) throw result.error;
+  if (result.status !== 0) return [];
+  return String(result.stdout || '')
+    .split(/\r?\n/)
+    .map((line) => Number(line.trim()))
+    .filter((pid) => Number.isInteger(pid) && pid > 0);
+}
+
+const START_LOCK_STALE_MS = 120000;
+
+function startLockFile(paths) {
+  return path.join(paths.dataDir, 'worklog.start.lock');
+}
+
+function tryAcquireStartLock(lockFile) {
+  try {
+    const fd = fs.openSync(lockFile, 'wx');
+    try {
+      fs.writeFileSync(fd, JSON.stringify({ pid: process.pid, started_at: new Date().toISOString() }));
+    } finally {
+      fs.closeSync(fd);
+    }
+    return true;
+  } catch (error) {
+    if (error?.code === 'EEXIST') return false;
+    throw error;
+  }
+}
+
+function releaseStartLock(lockFile) {
+  try {
+    fs.rmSync(lockFile, { force: true });
+  } catch {
+    // Best effort.
+  }
+}
+
+function startLockIsStale(lockFile, isAliveFn) {
+  try {
+    const info = JSON.parse(fs.readFileSync(lockFile, 'utf8'));
+    const holder = Number(info?.pid);
+    if (!Number.isInteger(holder) || holder <= 0) return true;
+    if (!isAliveFn(holder)) return true;
+    return Date.now() - fs.statSync(lockFile).mtimeMs > START_LOCK_STALE_MS;
+  } catch {
+    return true;
+  }
+}
+
 function cleanInheritedEnv(sourceEnv) {
   const clean = {};
   for (const [key, value] of Object.entries(sourceEnv)) {
@@ -305,6 +376,7 @@ export async function ensureService({
   starterFn = defaultStarter,
   readPidFn = readPidFile,
   isAliveFn = isProcessAlive,
+  verifyFn = defaultVerifyCommandLine,
   sleepFn = sleep,
   logTailFn = readLogTail,
   removePidFn = removePidFile,
@@ -332,76 +404,163 @@ export async function ensureService({
 
   const head = await probeFn(baseUrl);
   if (head.kind === 'ready') {
-    const info = readPidFn(paths);
-    return {
-      state: 'already_running',
-      url: baseUrl,
-      pid: info && isAliveFn(info.pid) ? info.pid : null,
-    };
+    return alreadyRunningResult(baseUrl, paths, readPidFn, isAliveFn);
   }
   if (head.kind !== 'refused') {
     return failFromProbe(head, baseUrl);
   }
 
-  removePidFn(paths);
-  try {
-    await starterFn(paths, baseUrl);
-  } catch (error) {
+  // Serialize concurrent starts (installer postinstall, desktop icon, CLI auto-ensure): whoever
+  // holds the lock launches the JVM, the others wait for health instead of spawning a duplicate.
+  const lockFile = startLockFile(paths);
+  const lockDeadline = nowFn() + waitMs;
+  let acquired = false;
+  while (nowFn() < lockDeadline) {
+    if (tryAcquireStartLock(lockFile)) {
+      acquired = true;
+      break;
+    }
+    if (startLockIsStale(lockFile, isAliveFn)) {
+      releaseStartLock(lockFile);
+      continue;
+    }
+    await sleepFn(pollMs);
+    const probe = await probeFn(baseUrl);
+    if (probe.kind === 'ready') {
+      return alreadyRunningResult(baseUrl, paths, readPidFn, isAliveFn);
+    }
+    if (probe.kind !== 'refused' && probe.kind !== 'unreachable') {
+      return failFromProbe(probe, baseUrl);
+    }
+  }
+  if (!acquired) {
     const logTail = logTailFn(paths);
     return {
       state: 'failed',
-      code: 'spawn_failed',
+      code: 'timeout',
       url: baseUrl,
-      hint: `无法启动本机服务进程：${error instanceof Error ? error.message : String(error)}`,
+      hint: classifyHint(readAllLogs(paths) || logTail),
       log_tail: logTail,
     };
   }
 
-  const startedAt = nowFn();
-  const pidDeadline = startedAt + Math.min(pidGraceMs, waitMs);
-  while (nowFn() - startedAt < waitMs) {
-    await sleepFn(pollMs);
-    const probe = await probeFn(baseUrl);
-    if (probe.kind === 'ready') {
-      const info = readPidFn(paths);
-      return {
-        state: 'started',
-        url: baseUrl,
-        pid: info && isAliveFn(info.pid) ? info.pid : null,
-      };
-    }
-    const info = readPidFn(paths);
-    if (info?.pid) {
-      if (!isAliveFn(info.pid)) {
-        await sleepFn(300);
-        const logTail = logTailFn(paths);
-        return {
-          state: 'failed',
-          code: 'exited',
-          url: baseUrl,
-          hint: classifyHint(readAllLogs(paths) || logTail),
-          log_tail: logTail,
-        };
+  try {
+    // An instance started by a previous invocation may still be booting: its pid is alive and
+    // belongs to worklog.jar, so wait for it instead of spawning a second JVM (which would lose
+    // the port race and leave the pid file pointing at a dead process).
+    const existing = readPidFn(paths);
+    let bootingPid = null;
+    if (existing?.pid) {
+      if (isAliveFn(existing.pid)) {
+        let verified = true;
+        try {
+          verified = isWorklogCommandLine(verifyFn(existing.pid));
+        } catch {
+          // Cannot verify identity: assume it is our booting instance rather than risk a duplicate.
+          verified = true;
+        }
+        if (verified) bootingPid = existing.pid;
+        else removePidFn(paths);
+      } else {
+        removePidFn(paths);
       }
-    } else if (nowFn() >= pidDeadline) {
+    }
+    if (bootingPid) {
+      const probe = await pollUntilReady({ baseUrl, deadline: nowFn() + waitMs, pollMs, probeFn, sleepFn, nowFn });
+      if (probe?.kind === 'ready') {
+        return { state: 'already_running', url: baseUrl, pid: bootingPid };
+      }
+      if (probe) return failFromProbe(probe, baseUrl);
       const logTail = logTailFn(paths);
       return {
         state: 'failed',
-        code: 'no_pid',
+        code: 'timeout',
         url: baseUrl,
         hint: classifyHint(readAllLogs(paths) || logTail),
         log_tail: logTail,
       };
     }
+
+    try {
+      await starterFn(paths, baseUrl);
+    } catch (error) {
+      const logTail = logTailFn(paths);
+      return {
+        state: 'failed',
+        code: 'spawn_failed',
+        url: baseUrl,
+        hint: `无法启动本机服务进程：${error instanceof Error ? error.message : String(error)}`,
+        log_tail: logTail,
+      };
+    }
+
+    const startedAt = nowFn();
+    const pidDeadline = startedAt + Math.min(pidGraceMs, waitMs);
+    while (nowFn() - startedAt < waitMs) {
+      await sleepFn(pollMs);
+      const probe = await probeFn(baseUrl);
+      if (probe.kind === 'ready') {
+        const info = readPidFn(paths);
+        return {
+          state: 'started',
+          url: baseUrl,
+          pid: info && isAliveFn(info.pid) ? info.pid : null,
+        };
+      }
+      const info = readPidFn(paths);
+      if (info?.pid) {
+        if (!isAliveFn(info.pid)) {
+          await sleepFn(300);
+          const logTail = logTailFn(paths);
+          return {
+            state: 'failed',
+            code: 'exited',
+            url: baseUrl,
+            hint: classifyHint(readAllLogs(paths) || logTail),
+            log_tail: logTail,
+          };
+        }
+      } else if (nowFn() >= pidDeadline) {
+        const logTail = logTailFn(paths);
+        return {
+          state: 'failed',
+          code: 'no_pid',
+          url: baseUrl,
+          hint: classifyHint(readAllLogs(paths) || logTail),
+          log_tail: logTail,
+        };
+      }
+    }
+    const logTail = logTailFn(paths);
+    return {
+      state: 'failed',
+      code: 'timeout',
+      url: baseUrl,
+      hint: classifyHint(readAllLogs(paths) || logTail),
+      log_tail: logTail,
+    };
+  } finally {
+    releaseStartLock(lockFile);
   }
-  const logTail = logTailFn(paths);
+}
+
+function alreadyRunningResult(baseUrl, paths, readPidFn, isAliveFn) {
+  const info = readPidFn(paths);
   return {
-    state: 'failed',
-    code: 'timeout',
+    state: 'already_running',
     url: baseUrl,
-    hint: classifyHint(readAllLogs(paths) || logTail),
-    log_tail: logTail,
+    pid: info && isAliveFn(info.pid) ? info.pid : null,
   };
+}
+
+async function pollUntilReady({ baseUrl, deadline, pollMs, probeFn, sleepFn, nowFn }) {
+  while (nowFn() < deadline) {
+    await sleepFn(pollMs);
+    const probe = await probeFn(baseUrl);
+    if (probe.kind === 'ready') return probe;
+    if (probe.kind !== 'refused' && probe.kind !== 'unreachable') return probe;
+  }
+  return null;
 }
 
 export async function serviceStatus({
@@ -447,6 +606,7 @@ export async function stopService({
   readPidFn = readPidFile,
   isAliveFn = isProcessAlive,
   verifyFn = defaultVerifyCommandLine,
+  findPidsFn = findServicePids,
   killFn = (pid) => process.kill(pid),
   removePidFn = removePidFile,
   sleepFn = sleep,
@@ -457,46 +617,95 @@ export async function stopService({
     return { state: 'not_running', code: 'unmanaged', detail: '当前是开发模式（未配置托管服务），没有可停止的托管进程。' };
   }
   const paths = deriveServicePaths(service);
+  const targets = [];
+  const addTarget = (pid) => {
+    if (Number.isInteger(pid) && pid > 0 && !targets.includes(pid)) targets.push(pid);
+  };
+
+  let staleDetail = '';
   const info = readPidFn(paths);
-  if (!info?.pid) {
-    return { state: 'not_running' };
+  if (info?.pid) {
+    if (!isAliveFn(info.pid)) {
+      removePidFn(paths);
+      staleDetail = `pid 文件已过期（进程 ${info.pid} 已退出），已清理。`;
+    } else {
+      let commandLine = '';
+      try {
+        commandLine = String(verifyFn(info.pid) || '');
+      } catch (error) {
+        return {
+          state: 'failed',
+          code: 'cannot_verify',
+          hint: `无法确认进程 ${info.pid} 的身份，未终止它：${error instanceof Error ? error.message : String(error)}`,
+        };
+      }
+      if (isWorklogCommandLine(commandLine)) {
+        addTarget(info.pid);
+      } else {
+        removePidFn(paths);
+        staleDetail = `pid 文件已过期（进程 ${info.pid} 不是记工服务），已清理。`;
+      }
+    }
   }
-  if (!isAliveFn(info.pid)) {
-    removePidFn(paths);
-    return { state: 'not_running' };
-  }
-  let commandLine = '';
+
+  // Fallback when the pid file is missing or stale (e.g. a concurrent start lost the port race
+  // and overwrote it): look for java processes running this install's worklog.jar.
+  let discovered = [];
   try {
-    commandLine = String(verifyFn(info.pid) || '');
+    discovered = findPidsFn(paths) || [];
   } catch (error) {
-    return {
-      state: 'failed',
-      code: 'cannot_verify',
-      hint: `无法确认进程 ${info.pid} 的身份，未终止它：${error instanceof Error ? error.message : String(error)}`,
-    };
-  }
-  if (!commandLine.toLowerCase().includes('worklog.jar')) {
-    removePidFn(paths);
-    return { state: 'not_running', detail: `pid 文件已过期（进程 ${info.pid} 不是记工服务），已清理。` };
-  }
-  try {
-    killFn(info.pid);
-  } catch (error) {
-    if (error?.code !== 'ESRCH') {
+    if (targets.length === 0) {
       return {
         state: 'failed',
-        code: 'kill_failed',
-        hint: `无法停止进程 ${info.pid}：${error instanceof Error ? error.message : String(error)}`,
+        code: 'cannot_discover',
+        hint: `无法查找记工服务进程：${error instanceof Error ? error.message : String(error)}`,
       };
+    }
+  }
+  for (const pid of discovered) {
+    const candidate = Number(pid);
+    if (!Number.isInteger(candidate) || candidate <= 0 || targets.includes(candidate)) continue;
+    let commandLine = '';
+    try {
+      commandLine = String(verifyFn(candidate) || '');
+    } catch (error) {
+      return {
+        state: 'failed',
+        code: 'cannot_verify',
+        hint: `无法确认进程 ${candidate} 的身份，未终止它：${error instanceof Error ? error.message : String(error)}`,
+      };
+    }
+    if (isWorklogCommandLine(commandLine)) addTarget(candidate);
+  }
+
+  if (targets.length === 0) {
+    return staleDetail ? { state: 'not_running', detail: staleDetail } : { state: 'not_running' };
+  }
+
+  for (const pid of targets) {
+    try {
+      killFn(pid);
+    } catch (error) {
+      if (error?.code !== 'ESRCH') {
+        return {
+          state: 'failed',
+          code: 'kill_failed',
+          hint: `无法停止进程 ${pid}：${error instanceof Error ? error.message : String(error)}`,
+        };
+      }
     }
   }
   const deadline = nowFn() + stopTimeoutMs;
   while (nowFn() < deadline) {
     await sleepFn(150);
-    if (!isAliveFn(info.pid)) {
+    if (targets.every((pid) => !isAliveFn(pid))) {
       removePidFn(paths);
-      return { state: 'stopped', pid: info.pid };
+      return { state: 'stopped', pid: targets[0] };
     }
   }
-  return { state: 'failed', code: 'still_running', hint: `已请求停止进程 ${info.pid}，但它仍在运行。请稍后重试或在任务管理器中结束它。` };
+  return {
+    state: 'failed',
+    code: 'still_running',
+    hint: `已请求停止进程 ${targets.join('、')}，但它仍在运行。请稍后重试或在任务管理器中结束它。`,
+  };
 }

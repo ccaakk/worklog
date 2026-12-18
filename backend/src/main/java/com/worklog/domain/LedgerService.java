@@ -454,6 +454,57 @@ public class LedgerService {
         );
     }
 
+    /**
+     * Read-only list of open items (in progress or blocked) whose last substantive activity
+     * (an event with activity=1) is at least {@code days} before today, most idle first.
+     * Pure renames/merges do not count as activity. Items with no activity event fall back to
+     * their earliest event date.
+     */
+    public Models.StaleResult listStaleItems(int days, int limit, String today) {
+        long todayEpoch = TimeService.parseDate(today).toEpochDay();
+        List<Models.StaleItem> candidates = jdbc.query(
+                """
+                SELECT i.*,
+                  (SELECT COALESCE(MAX(CASE WHEN e.activity = 1 THEN e.occurred_on END), MIN(e.occurred_on))
+                     FROM item_events e WHERE e.item_id = i.id) AS last_active_on,
+                  (SELECT e2.summary FROM item_events e2 WHERE e2.item_id = i.id
+                    ORDER BY e2.occurred_on DESC, e2.id DESC LIMIT 1) AS last_summary,
+                  (SELECT e2.occurred_on FROM item_events e2 WHERE e2.item_id = i.id
+                    ORDER BY e2.occurred_on DESC, e2.id DESC LIMIT 1) AS last_occurred_on
+                FROM items i
+                WHERE i.merged_into IS NULL AND i.status IN ('in_progress', 'blocked')
+                """,
+                (rs, rowNum) -> {
+                    Models.Item item = mapItem(rs, rowNum);
+                    String lastActiveOn = rs.getString("last_active_on");
+                    return new Models.StaleItem(
+                            item.id(), item.title(), item.category(), item.detail(), item.status(),
+                            item.progress(), item.progressBasis(), item.createdAt(), item.updatedAt(),
+                            item.mergedInto(), lastActiveOn, 0,
+                            rs.getString("last_summary"), rs.getString("last_occurred_on")
+                    );
+                }
+        );
+        List<Models.StaleItem> result = new ArrayList<>();
+        for (Models.StaleItem candidate : candidates) {
+            if (candidate.lastActiveOn() == null) {
+                continue;
+            }
+            int daysIdle = (int) (todayEpoch - TimeService.parseDate(candidate.lastActiveOn()).toEpochDay());
+            if (daysIdle >= days) {
+                result.add(new Models.StaleItem(
+                        candidate.id(), candidate.title(), candidate.category(), candidate.detail(),
+                        candidate.status(), candidate.progress(), candidate.progressBasis(),
+                        candidate.createdAt(), candidate.updatedAt(), candidate.mergedInto(),
+                        candidate.lastActiveOn(), daysIdle, candidate.lastSummary(), candidate.lastOccurredOn()
+                ));
+            }
+        }
+        result.sort(Comparator.comparing(Models.StaleItem::lastActiveOn)
+                .thenComparing(Models.StaleItem::title, Comparator.nullsLast(Comparator.naturalOrder())));
+        return new Models.StaleResult(days, today, result.size() > limit ? List.copyOf(result.subList(0, limit)) : result);
+    }
+
     public void registerItemName(String itemId, String name, String source, String at) {
         if (itemId == null || name == null) {
             return;

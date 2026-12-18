@@ -17,3 +17,8 @@ worklog:
   token-file: ./target/test-data/agent-token
   timezone: Asia/Shanghai
   db-path: ./target/test-data/worklog.db
+  skills-dir: ./target/test-skills
+  skills:
+    reveal-enabled: false   # tests must not pop open explorer windows
+  reminders:
+    enabled: false   # no scheduler thread / AWT tray in tests
