@@ -179,38 +179,48 @@ export function ReportSkillsPanel() {
         </div>
       ) : (
         <>
-          <div className="report-skill-tabs" role="tablist" aria-label="报告 skill 类型">
-            {KINDS.map((item) => {
-              const skill = skills.find((entry) => entry.kind === item.value);
-              return (
+          <div className="report-skill-layout">
+            <aside className="report-skill-rail" aria-label="自定义模板">
+              <p className="report-skill-rail-title">自定义模板</p>
+              <div className="report-skill-rail-list" role="tablist" aria-label="报告 skill 类型">
+                {KINDS.map((item) => {
+                  const skill = skills.find((entry) => entry.kind === item.value);
+                  return (
+                    <button
+                      key={item.value}
+                      type="button"
+                      role="tab"
+                      aria-selected={kind === item.value}
+                      className={cx('report-skill-tab', kind === item.value && 'is-active')}
+                      onClick={() => setKind(item.value)}
+                    >
+                      <span className="report-skill-tab-head">
+                        <span className="report-skill-label">{item.label}</span>
+                        <span className={cx('report-skill-state', skill?.installed && 'is-installed')}>
+                          {skill?.installed ? '已导入' : '未导入'}
+                        </span>
+                      </span>
+                      <code>{skill?.name ?? `worklog-${item.value}-report`}</code>
+                    </button>
+                  );
+                })}
+                <span className="report-skill-rail-divider" aria-hidden="true" />
                 <button
-                  key={item.value}
                   type="button"
                   role="tab"
-                  aria-selected={kind === item.value}
-                  className={cx('report-skill-tab', kind === item.value && 'is-active')}
-                  onClick={() => setKind(item.value)}
+                  aria-selected={kind === 'all'}
+                  className={cx('report-skill-tab', kind === 'all' && 'is-active')}
+                  onClick={() => setKind('all')}
                 >
-                  <span className="report-skill-label">{item.label}</span>
-                  <code>{skill?.name ?? `worklog-${item.value}-report`}</code>
-                  <span className={cx('report-skill-state', skill?.installed && 'is-installed')}>
-                    {skill?.installed ? '已导入' : '未导入'}
+                  <span className="report-skill-tab-head">
+                    <span className="report-skill-label">全部 skill</span>
                   </span>
+                  <code>~/.claude/skills</code>
                 </button>
-              );
-            })}
-            <button
-              type="button"
-              role="tab"
-              aria-selected={kind === 'all'}
-              className={cx('report-skill-tab', kind === 'all' && 'is-active')}
-              onClick={() => setKind('all')}
-            >
-              <span className="report-skill-label">全部 skill</span>
-              <span className="report-skill-state">~/.claude/skills</span>
-            </button>
-          </div>
+              </div>
+            </aside>
 
+            <div className="report-skill-stage">
           {kind === 'all' ? (
             <SkillCatalog
               dir={catalogDir}
@@ -287,6 +297,8 @@ export function ReportSkillsPanel() {
               </div>
             </div>
           ) : null}
+            </div>
+          </div>
         </>
       )}
 

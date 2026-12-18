@@ -3372,34 +3372,110 @@ code {
   margin-top: 8px;
 }
 
-.report-skill-tabs {
+.report-skill-layout {
+  display: grid;
+  grid-template-columns: 212px minmax(0, 1fr);
+  gap: 16px;
+  margin-top: 14px;
+  align-items: start;
+}
+
+.report-skill-rail {
   display: flex;
-  flex-wrap: wrap;
+  flex-direction: column;
   gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+  box-shadow: var(--shadow-soft);
+}
+
+.report-skill-rail-title {
+  margin: 0;
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--faint);
+}
+
+.report-skill-rail-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.report-skill-rail-divider {
+  display: block;
+  height: 1px;
+  margin: 4px 0;
+  background: var(--line);
+}
+
+.report-skill-stage {
+  min-width: 0;
+}
+
+.report-skill-stage > .report-skill-editor,
+.report-skill-stage > .skill-catalog {
+  margin-top: 0;
 }
 
 .report-skill-tab {
   display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 12px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+  width: 100%;
+  padding: 8px 10px;
   border: 1px solid var(--line);
   border-radius: 10px;
   background: var(--surface);
   font-size: 12.5px;
   color: var(--muted);
+  text-align: left;
   cursor: pointer;
+}
+
+.report-skill-tab-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
 }
 
 .report-skill-tab code {
   font-size: 11px;
   color: var(--faint);
+  word-break: break-all;
 }
 
 .report-skill-tab.is-active {
   color: var(--ink);
   border-color: var(--accent);
+  background: var(--accent-soft);
   box-shadow: var(--shadow-soft);
+}
+
+@media (max-width: 760px) {
+  .report-skill-layout {
+    grid-template-columns: 1fr;
+  }
+
+  .report-skill-rail-list {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: stretch;
+  }
+
+  .report-skill-tab {
+    width: auto;
+    flex: 1 1 140px;
+  }
+
+  .report-skill-rail-divider {
+    display: none;
+  }
 }
 
 .report-skill-label {
